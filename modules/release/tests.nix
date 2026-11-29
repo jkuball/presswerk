@@ -64,6 +64,31 @@ let
     };
   };
   versionFixture = builtins.toFile "VERSION" "1.2.3\n";
+  pep440PyprojectFixture = builtins.toFile "pyproject.toml" ''
+    [project]
+    version = "1.2.3rc1"
+  '';
+  semverPyprojectFixture = builtins.toFile "pyproject.toml" ''
+    [project]
+    version = "1.2.3-rc.1"
+  '';
+  rcCargoTomlFixture = builtins.toFile "Cargo.toml" ''
+    [package]
+    version = "1.2.3-rc.1"
+  '';
+  aliasCargoTomlFixture = builtins.toFile "Cargo.toml" ''
+    [package]
+    version = "1.2.3-c.1"
+  '';
+  devCargoTomlFixture = builtins.toFile "Cargo.toml" ''
+    [package]
+    version = "1.2.3-dev.1"
+  '';
+  pep440Pyproject = path: {
+    path = builtins.baseNameOf path;
+    key = "project.version";
+    spelling = "pep440";
+  };
   fixtureRoot = builtins.dirOf cargoTomlFixture;
   cargoToml = builtins.baseNameOf cargoTomlFixture;
   otherToml = builtins.baseNameOf otherTomlFixture;
@@ -388,6 +413,57 @@ in
           badge.colorScheme = "auto";
         }
       ];
+    };
+
+    "test a file spelled in PEP 440 defines the version in SemVer and keeps its spelling" = {
+      expr =
+        let
+          release = mkRelease {
+            sourceRoot = fixtureRoot;
+            versionFiles.toml.pyproject = pep440Pyproject pep440PyprojectFixture;
+          };
+        in
+        { inherit (release) version versionFiles; };
+      expected = {
+        version = "1.2.3-rc.1";
+        versionFiles = [
+          {
+            path = builtins.baseNameOf pep440PyprojectFixture;
+            toml = "project.version";
+            spelling = "pep440";
+          }
+        ];
+      };
+    };
+
+    "test SemVer files keep their spelling next to a file spelled in PEP 440" = {
+      expr = map
+        (cargo: (mkRelease {
+          sourceRoot = fixtureRoot;
+          versionFiles.cargo.example.cargoToml = builtins.baseNameOf cargo;
+          versionFiles.toml.pyproject = pep440Pyproject pep440PyprojectFixture;
+        }).version)
+        [ rcCargoTomlFixture aliasCargoTomlFixture ];
+      expected = [ "1.2.3-rc.1" "1.2.3-c.1" ];
+    };
+
+    "test files spelled in PEP 440 must carry the version" = {
+      expr = map
+        (cargo: succeeds (mkRelease {
+          sourceRoot = fixtureRoot;
+          versionFiles.cargo.example.cargoToml = builtins.baseNameOf cargo;
+          versionFiles.toml.pyproject = pep440Pyproject pep440PyprojectFixture;
+        }))
+        [ cargoTomlFixture devCargoTomlFixture ];
+      expected = [ false false ];
+    };
+
+    "test a file spelled in PEP 440 must hold the normalized spelling" = {
+      expr = succeeds (mkRelease {
+        sourceRoot = fixtureRoot;
+        versionFiles.toml.pyproject = pep440Pyproject semverPyprojectFixture;
+      }).version;
+      expected = false;
     };
 
     "test TOML, JSON, and plain files define the version and normalize" = {

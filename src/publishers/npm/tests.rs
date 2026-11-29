@@ -444,6 +444,36 @@ fn describes_the_version_the_tag_and_the_aliases() {
 }
 
 #[test]
+fn uploads_a_pre_release_with_its_first_identifier_and_never_latest() {
+    let mut declaration = declaration("/nix/store/package.tgz");
+    declaration.tag = "latest".into();
+    declaration.aliases = vec!["next".into()];
+    for (version, tag) in [
+        ("1.4.0", "latest"),
+        ("1.4.0-rc.1", "rc"),
+        ("1.4.0-beta.2", "beta"),
+        ("1.4.0-alpha.3.7", "alpha"),
+    ] {
+        let version = Version::parse(version).unwrap();
+        assert_eq!(upload_tag(&declaration, &version).unwrap(), tag);
+        assert!(
+            describe(&declaration, &version)
+                .unwrap()
+                .items
+                .contains(&("tag".into(), tag.into()))
+        );
+    }
+    for (version, expected) in [
+        ("1.4.0-latest.1", "with the dist-tag \"latest\""),
+        ("1.4.0-1", "looks like a version"),
+        ("1.4.0-next.1", "because it is also an alias"),
+    ] {
+        let error = upload_tag(&declaration, &Version::parse(version).unwrap()).unwrap_err();
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[test]
 fn reads_the_manifest_and_digests_of_a_tarball() {
     let bytes = tarball(&package_json("@scope/pi-extension", "1.2.3"));
     let local = LocalPackage::from_bytes(bytes.clone()).unwrap();
@@ -505,6 +535,24 @@ fn finds_the_one_tarball_in_a_directory() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("but holds 2"), "{error}");
+}
+
+#[test]
+fn publishes_a_pre_release_with_its_identifier_and_moves_no_alias() {
+    let tarball = write_tarball("@scope/pi-extension", "1.2.0-rc.1");
+    let fake = Fake::default()
+        .with_version("1.1.0", Some(integrity(b"older")))
+        .with_dist_tag("latest", "1.1.0");
+    let mut declaration = declaration(&tarball.path);
+    declaration.tag = "latest".into();
+    declaration.aliases = vec![];
+    let publisher = publisher(&fake, declaration);
+    publisher
+        .publish(&release("1.2.0-rc.1"), &Context::detached())
+        .unwrap();
+    let document = fake.state().published[0].clone();
+    assert_eq!(document["dist-tags"], json!({ "rc": "1.2.0-rc.1" }));
+    assert_eq!(fake.dist_tags()["latest"], "1.1.0");
 }
 
 #[test]

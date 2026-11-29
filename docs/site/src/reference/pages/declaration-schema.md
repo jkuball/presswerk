@@ -42,7 +42,8 @@ Every field is required unless noted otherwise, and unknown fields are rejected.
   capture group, `cargoLock`, the name of the package
   whose entry in `Cargo.lock` is updated, or `badge` for a version badge
   that `prepare` generates and never reads, with the `colorScheme` it is made for: `"auto"`,
-  `"light"`, or `"dark"`.
+  `"light"`, or `"dark"`. A `toml`, `json`, `plain`, or `regex` entry may have a `spelling`,
+  `"semver"` or `"pep440"`; it is missing for `"semver"`, the default.
 - `analyzer`: the commit `convention`, `"gitmoji"` or `"conventional"`, and the settings of that
   one analyzer under the same name. `gitmoji.catalog` is keyed by shortcode, and each entry has an
   `emoji`, a `description`, and a `semver` level of `"major"`, `"minor"`, `"patch"`, or `null`.

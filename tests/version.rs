@@ -1,6 +1,6 @@
 use presswerk::declaration::{
     CargoLockVersionFile, JsonVersionFile, PlainOptions, PlainVersionFile, RegexVersionFile,
-    TomlVersionFile,
+    Spelling, TomlVersionFile,
 };
 use presswerk::version::{
     CargoWorkspaceLock, SourceTree, VersionFileError, VersionFileWriter, cargo_workspace_packages,
@@ -14,6 +14,7 @@ fn writes_and_reads_a_toml_version_without_reformatting_the_file() {
     let writer = TomlVersionFile {
         path: "Cargo.toml".into(),
         toml: "package.version".into(),
+        spelling: Default::default(),
     };
     let contents = "# manifest\n[package]\nname = \"example\"\nversion = \"1.2.3\" # released\n\n[dependencies]\nserde = \"1\"\n";
 
@@ -35,6 +36,7 @@ fn preserves_crlf_around_a_toml_version() {
     let writer = TomlVersionFile {
         path: "Cargo.toml".into(),
         toml: "package.version".into(),
+        spelling: Default::default(),
     };
     let contents = "[package]\r\nname = \"example\"\r\nversion = \"1.2.3\" # released\r\n\r\n[dependencies]\r\nserde = \"1\"\r\n";
 
@@ -127,6 +129,7 @@ fn checks_that_all_version_files_agree() {
     let manifest = TomlVersionFile {
         path: "Cargo.toml".into(),
         toml: "package.version".into(),
+        spelling: Default::default(),
     };
     let lock = CargoLockVersionFile {
         path: "Cargo.lock".into(),
@@ -160,6 +163,7 @@ fn writes_a_nested_json_version_without_reformatting_the_file() {
     let writer = JsonVersionFile {
         path: "plugin.json".into(),
         json: "plugin.version".into(),
+        spelling: Default::default(),
     };
     let contents = "{\n    \"name\": \"example\",\n    \"plugin\": { \"version\": \"1.2.3\", \"tags\": [\"a\"] },\n    \"version\": \"9.9.9\"\n}\n";
 
@@ -179,6 +183,7 @@ fn writes_the_root_package_version_of_an_npm_lockfile() {
     let writer = JsonVersionFile {
         path: "package-lock.json".into(),
         json: r#"packages."".version"#.into(),
+        spelling: Default::default(),
     };
     let contents = r#"{
   "name": "frontend",
@@ -219,6 +224,7 @@ fn selects_a_toml_key_segment_with_a_dot() {
     let writer = TomlVersionFile {
         path: "versions.toml".into(),
         toml: r#"components."api.v1".version"#.into(),
+        spelling: Default::default(),
     };
     let contents = "[components.\"api.v1\"]\nversion = \"1.2.3\"\n\n[components.api.v1]\nversion = \"9.9.9\"\n";
 
@@ -234,6 +240,7 @@ fn rejects_a_malformed_key() {
     let writer = JsonVersionFile {
         path: "package-lock.json".into(),
         json: r#"packages."version"#.into(),
+        spelling: Default::default(),
     };
     assert!(
         writer
@@ -249,6 +256,7 @@ fn rejects_missing_and_non_string_json_versions() {
     let missing = JsonVersionFile {
         path: "package.json".into(),
         json: "version".into(),
+        spelling: Default::default(),
     };
     assert!(
         missing
@@ -271,6 +279,7 @@ fn keeps_the_line_break_of_a_plain_version_file() {
     let writer = PlainVersionFile {
         path: "VERSION".into(),
         plain: PlainOptions {},
+        spelling: Default::default(),
     };
 
     for (contents, written) in [
@@ -297,6 +306,7 @@ fn replaces_only_the_version_group_of_a_regex_match() {
     let writer = RegexVersionFile {
         path: "Chart.yaml".into(),
         regex: r"^version: (?<version>\S+)$".into(),
+        spelling: Default::default(),
     };
     let contents = "apiVersion: v2\nversion: 1.2.3\nappVersion: 1.2.3\n";
 
@@ -319,6 +329,7 @@ fn a_regex_must_match_exactly_once() {
     let writer = RegexVersionFile {
         path: "Chart.yaml".into(),
         regex: r"(?<version>\d+\.\d+\.\d+)".into(),
+        spelling: Default::default(),
     };
 
     for (contents, message) in [
@@ -470,5 +481,119 @@ fn writes_and_reads_every_workspace_member_in_cargo_lock() {
             .unwrap_err()
             .to_string()
             .contains("workspace members disagree in Cargo.lock: a has 1.2.4, but b has 1.2.3")
+    );
+}
+
+fn pyproject() -> TomlVersionFile {
+    TomlVersionFile {
+        path: "pyproject.toml".into(),
+        toml: "project.version".into(),
+        spelling: Spelling::Pep440,
+    }
+}
+
+#[test]
+fn writes_and_reads_the_pep440_spelling() {
+    let writer = pyproject();
+    let contents = "[project]\nname = \"example\"\nversion = \"1.2.3\"\n";
+    for (version, spelled) in [
+        ("1.3.0", "1.3.0"),
+        ("1.3.0-rc.1", "1.3.0rc1"),
+        ("1.3.0-beta.2", "1.3.0b2"),
+        ("1.3.0-alpha.3", "1.3.0a3"),
+    ] {
+        let version = Version::parse(version).unwrap();
+        let written = writer.write_version(contents, &version).unwrap();
+        assert_eq!(written, contents.replace("1.2.3", spelled));
+        assert_eq!(writer.read_version(&written).unwrap(), version);
+    }
+
+    let plain = PlainVersionFile {
+        path: "VERSION".into(),
+        plain: PlainOptions {},
+        spelling: Spelling::Pep440,
+    };
+    let rc = Version::parse("1.3.0-rc.1").unwrap();
+    assert_eq!(plain.write_version("1.2.3\n", &rc).unwrap(), "1.3.0rc1\n");
+    assert_eq!(plain.read_version("1.3.0rc1\n").unwrap(), rc);
+
+    let json = JsonVersionFile {
+        path: "package.json".into(),
+        json: "version".into(),
+        spelling: Spelling::Pep440,
+    };
+    assert_eq!(
+        json.write_version("{\"version\": \"1.2.3\"}", &rc).unwrap(),
+        "{\"version\": \"1.3.0rc1\"}"
+    );
+
+    let regex = RegexVersionFile {
+        path: "src/example/__init__.py".into(),
+        regex: r#"^__version__ = "(?<version>[^"]+)"$"#.into(),
+        spelling: Spelling::Pep440,
+    };
+    assert_eq!(
+        regex
+            .write_version("__version__ = \"1.2.3\"\n", &rc)
+            .unwrap(),
+        "__version__ = \"1.3.0rc1\"\n"
+    );
+}
+
+#[test]
+fn fails_for_versions_without_a_pep440_spelling() {
+    let writer = pyproject();
+    let contents = "[project]\nversion = \"1.2.3\"\n";
+    for version in ["1.3.0-dev.1", "1.3.0-rc.1.2", "1.3.0+build"] {
+        let error = writer
+            .write_version(contents, &Version::parse(version).unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("cannot write pyproject.toml"), "{error}");
+    }
+    for spelled in ["1.3.0-rc.1", "1.3.0.dev1", "1.3", "1.3.0+local"] {
+        assert!(
+            writer
+                .read_version(&contents.replace("1.2.3", spelled))
+                .is_err(),
+            "{spelled}"
+        );
+    }
+}
+
+#[test]
+fn compares_pep440_files_by_their_spelling() {
+    let manifest = TomlVersionFile {
+        path: "Cargo.toml".into(),
+        toml: "package.version".into(),
+        spelling: Spelling::Semver,
+    };
+    let pyproject = pyproject();
+    let pyproject_contents = "[project]\nversion = \"1.2.3rc1\"\n";
+
+    for (semver, expected) in [("1.2.3-rc.1", "1.2.3-rc.1"), ("1.2.3-c.1", "1.2.3-c.1")] {
+        let manifest_contents = format!("[package]\nversion = \"{semver}\"\n");
+        assert_eq!(
+            check_consistent_versions(&[
+                (&pyproject as &dyn VersionFileWriter, pyproject_contents),
+                (&manifest as &dyn VersionFileWriter, &manifest_contents),
+            ])
+            .unwrap(),
+            Version::parse(expected).unwrap()
+        );
+    }
+
+    let error = check_consistent_versions(&[
+        (
+            &manifest as &dyn VersionFileWriter,
+            "[package]\nversion = \"1.2.3-rc.2\"\n",
+        ),
+        (&pyproject as &dyn VersionFileWriter, pyproject_contents),
+    ])
+    .unwrap_err()
+    .to_string();
+    assert_eq!(
+        error,
+        "version files disagree: Cargo.toml contains 1.2.3-rc.2, but pyproject.toml contains 1.2.3rc1"
     );
 }
