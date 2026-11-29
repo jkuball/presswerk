@@ -219,6 +219,38 @@ fn analyzed_base(
     Ok((patch_bump(evaluated)?, Some(notice)))
 }
 
+/// The PEP 440 spelling of a SemVer description, `<base>-<label>.<seconds>.g<sha>`, as
+/// `describe --format pep440` gives it for the same commit; `None` if `version` has another form.
+///
+/// The SHA has 40 or 64 lowercase hex digits, and the version has no build metadata.
+pub fn pep440_spelling(version: &Version) -> Option<String> {
+    if version.build != BuildMetadata::EMPTY {
+        return None;
+    }
+    let mut identifiers = version.pre.as_str().split('.');
+    let (Some(label), Some(seconds), Some(sha), None) = (
+        identifiers.next(),
+        identifiers.next(),
+        identifiers.next(),
+        identifiers.next(),
+    ) else {
+        return None;
+    };
+    let sha = sha.strip_prefix('g')?;
+    let hex = sha
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    if !is_identifier(label) || !matches!(sha.len(), 40 | 64) || !hex {
+        return None;
+    }
+    if seconds.is_empty() || !seconds.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let seconds: u64 = seconds.parse().ok().filter(|seconds| *seconds > 0)?;
+    let base = Version::new(version.major, version.minor, version.patch);
+    pep440(&base, seconds, sha).ok()
+}
+
 fn semver(base: &Version, label: &str, seconds: u64, sha: &str) -> Result<String> {
     let pre = Prerelease::new(&format!("{label}.{seconds}.g{sha}"))
         .context("could not build the SemVer pre-release")?;
@@ -315,6 +347,41 @@ mod tests {
         }
         for invalid in ["", "a.b", "pr_1", "01", "ä", "pr+1"] {
             assert!(!is_identifier(invalid), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn spells_a_semver_description_in_pep440() {
+        let base = Version::new(1, 3, 0);
+        let semver = Version::parse(&semver(&base, "pr123", 1_795_962_612, SHA).unwrap()).unwrap();
+        assert_eq!(
+            pep440_spelling(&semver).as_deref(),
+            Some(pep440(&base, 1_795_962_612, SHA).unwrap().as_str())
+        );
+        let sha256 = "a".repeat(64);
+        let long = Version::parse(&format!("1.3.0-dev.1.g{sha256}")).unwrap();
+        assert_eq!(
+            pep440_spelling(&long).as_deref(),
+            Some("1.3.0.dev1178956970")
+        );
+    }
+
+    #[test]
+    fn spells_no_other_semver_form_in_pep440() {
+        for version in [
+            "1.3.0".to_owned(),
+            "1.3.0-rc.1".to_owned(),
+            format!("1.3.0-dev.1795962612.{SHA}"),
+            format!("1.3.0-dev.1795962612.g{}", &SHA[..39]),
+            format!("1.3.0-dev.1795962612.g{}", SHA.to_uppercase()),
+            format!("1.3.0-dev.0.g{SHA}"),
+            format!("1.3.0-dev.x1.g{SHA}"),
+            format!("1.3.0-dev.1795962612.g{SHA}.extra"),
+            format!("1.3.0-dev.1795962612.g{SHA}+build"),
+            format!("1.3.0-dev.99999999999999999999.g{SHA}"),
+        ] {
+            let version = Version::parse(&version).unwrap();
+            assert_eq!(pep440_spelling(&version), None, "{version}");
         }
     }
 
