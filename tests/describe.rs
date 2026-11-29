@@ -278,3 +278,34 @@ fn fails_when_the_release_tag_is_no_ancestor() {
     let message = error(&repository, "1.2.3", &options(Format::Semver));
     assert!(message.contains("no ancestor"), "{message}");
 }
+
+#[test]
+fn describes_a_commit_at_the_epoch() {
+    let repository = GitRepo::new();
+    repository.write("README.md", "reproducible\n");
+    repository.git(["add", "--all"]);
+    let git = git2::Repository::open(repository.path()).unwrap();
+    let signature =
+        git2::Signature::new("Fixture", "fixture@example.invalid", &git2::Time::new(0, 0)).unwrap();
+    let tree = git
+        .find_tree(git.index().unwrap().write_tree().unwrap())
+        .unwrap();
+    git.commit(
+        Some("HEAD"),
+        &signature,
+        &signature,
+        "✨ Add a feature",
+        &tree,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(committer_seconds(&repository), 0);
+    let sha = repository.head();
+    let dev = u64::from_str_radix(&sha[..7], 16).unwrap();
+
+    let semver = run(&repository, "0.0.0", &options(Format::Semver));
+    let pep440 = run(&repository, "0.0.0", &options(Format::Pep440));
+
+    assert_eq!(semver.version, format!("0.1.0-dev.0.g{sha}"));
+    assert_eq!(pep440.version, format!("0.1.0.dev{dev}"));
+}

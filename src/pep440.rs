@@ -208,6 +208,9 @@ mod tests {
         assert!(same_version("1.3.0.0.dev1795962612001194684", &version));
         assert!(!same_version("1.3.0.dev1795962612001194685", &version));
         assert!(!same_version("1.3.0", &version));
+        let epoch = semver(&format!("1.3.0-dev.0.g{SHA}"));
+        assert_eq!(to_pep440(&epoch).unwrap(), "1.3.0.dev1194684");
+        assert!(same_version("1.3.0.dev1194684", &epoch));
     }
 
     #[test]
@@ -215,7 +218,6 @@ mod tests {
         for version in [
             format!("1.3.0-dev.1795962612.{SHA}"),
             format!("1.3.0-dev.1795962612.g{}", &SHA[..39]),
-            format!("1.3.0-dev.0.g{SHA}"),
             format!("1.3.0-dev.1795962612.g{SHA}.1"),
             format!("1.3.0-dev.99999999999999999999.g{SHA}"),
         ] {

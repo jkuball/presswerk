@@ -131,8 +131,8 @@ fn is_identifier(identifier: &str) -> bool {
         && !(numeric && identifier.len() > 1 && identifier.starts_with('0'))
 }
 
-/// The committer time of `commit` in seconds since the epoch. The current clock never enters a
-/// description.
+/// The committer time of `commit` in seconds since the epoch, which may be the epoch itself, as in
+/// reproducible fixtures. The current clock never enters a description.
 fn commit_seconds(repository: &Repository, commit: Oid) -> Result<u64> {
     let seconds = repository
         .find_commit(commit)
@@ -141,8 +141,8 @@ fn commit_seconds(repository: &Repository, commit: Oid) -> Result<u64> {
         .when()
         .seconds();
     match u64::try_from(seconds) {
-        Ok(seconds) if seconds > 0 => Ok(seconds),
-        _ => bail!("Git commit {commit} has no committer time after the epoch: {seconds}"),
+        Ok(seconds) => Ok(seconds),
+        Err(_) => bail!("Git commit {commit} has a committer time before the epoch: {seconds}"),
     }
 }
 
@@ -247,7 +247,7 @@ pub fn pep440_spelling(version: &Version) -> Option<String> {
     if seconds.is_empty() || !seconds.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    let seconds: u64 = seconds.parse().ok().filter(|seconds| *seconds > 0)?;
+    let seconds: u64 = seconds.parse().ok()?;
     let base = Version::new(version.major, version.minor, version.patch);
     pep440(&base, seconds, sha).ok()
 }
@@ -377,6 +377,10 @@ mod tests {
             pep440_spelling(&long).as_deref(),
             Some("1.3.0.dev1178956970")
         );
+        // The epoch is a valid committer time.
+        let epoch = Version::parse(&super::semver(&base, "dev", 0, SHA).unwrap()).unwrap();
+        assert_eq!(epoch.to_string(), format!("1.3.0-dev.0.g{SHA}"));
+        assert_eq!(pep440_spelling(&epoch).as_deref(), Some("1.3.0.dev1194684"));
     }
 
     #[test]
@@ -387,7 +391,6 @@ mod tests {
             format!("1.3.0-dev.1795962612.{SHA}"),
             format!("1.3.0-dev.1795962612.g{}", &SHA[..39]),
             format!("1.3.0-dev.1795962612.g{}", SHA.to_uppercase()),
-            format!("1.3.0-dev.0.g{SHA}"),
             format!("1.3.0-dev.x1.g{SHA}"),
             format!("1.3.0-dev.1795962612.g{SHA}.extra"),
             format!("1.3.0-dev.1795962612.g{SHA}+build"),
