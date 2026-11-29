@@ -14,7 +14,7 @@ use crate::publishers::shared::alias::{self, Position};
 use crate::publishers::shared::secrets::{Credential, Secrets};
 use crate::publishers::{
     Completeness, Context, Description, EmbeddedVersion, Labels, Publisher, PublisherType,
-    ReplacedArtifact, shared,
+    ReplacedArtifact, shared, stored_file,
 };
 use flate2::read::GzDecoder;
 use regex::Regex;
@@ -791,7 +791,7 @@ impl PublisherType for Npm {
     fn replace_artifacts(
         declaration: &mut Value,
         files: &[PathBuf],
-        _directory: &Path,
+        stored: &Path,
     ) -> Result<Vec<ReplacedArtifact>, String> {
         let [file] = files else {
             return Err(format!(
@@ -806,7 +806,7 @@ impl PublisherType for Npm {
             ));
         }
         let package = LocalPackage::read(file).map_err(|error| error.to_string())?;
-        declaration["package"] = Value::String(file.display().to_string());
+        declaration["package"] = Value::String(stored_file(stored, file)?);
         Ok(vec![ReplacedArtifact {
             path: file.clone(),
             version: EmbeddedVersion::SemVer(package.version().to_owned()),

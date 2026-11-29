@@ -1250,6 +1250,22 @@ fn publish_impure_checks_everything_before_writing_anything() {
         stderr.contains("for publishers.oci-image.image.password is not set"),
         "{stderr}"
     );
+    // A replaced image is added to the store as a copy, and the run goes on to the same check.
+    repository.write("image.tar.gz", "image");
+    let stderr = publish(&[
+        "-p",
+        "main",
+        "--version",
+        "0.1.0-main.1",
+        "--var",
+        "channel=edge",
+        "--artifact",
+        "oci-image.image=image.tar.gz",
+    ]);
+    assert!(
+        stderr.contains("for publishers.oci-image.image.password is not set"),
+        "{stderr}"
+    );
     assert_eq!(repository.git(["tag", "--list"]), "");
 }
 

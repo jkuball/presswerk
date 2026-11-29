@@ -16,8 +16,9 @@ use crate::publication::{
 };
 use crate::publishers::{EmbeddedVersion, ReplacedArtifact, Session, check_claims};
 use semver::Version;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// What `publish --impure` publishes, as given on the command line.
@@ -70,9 +71,6 @@ pub fn publish_impure(
         ..Session::for_declaration(&declaration)
     };
 
-    // The links that stand in for each replaced publisher's files live until the run ends.
-    let mut staging = Vec::new();
-    let mut replaced = HashSet::new();
     let mut embedded = Vec::new();
     for (address, files) in &artifacts {
         let (registration, publisher) =
@@ -82,15 +80,15 @@ pub fn publish_impure(
                     request.profile
                 ))
             })?;
-        let name = address
-            .split_once('.')
-            .map_or(address.as_str(), |(_, name)| name);
-        let directory = stage(files)?;
-        let versions = (registration.replace_artifacts)(publisher, files, directory.path())
+        // Copies in the store, named by their contents: a retry recognizes the same files from
+        // any workspace, other bytes never pass as them, and none is executable.
+        let staged = stage(files)?;
+        let stored = crate::artifacts::add(&staged.directory)
             .map_err(|error| PublicationError::new(format!("--artifact {address}: {error}")))?;
+        let versions =
+            (registration.replace_artifacts)(publisher, &staged.files, Path::new(&stored))
+                .map_err(|error| PublicationError::new(format!("--artifact {address}: {error}")))?;
         embedded.extend(versions);
-        staging.push(directory);
-        replaced.insert(format!("{}.{name}", registration.name));
     }
     let version = resolve_version(given_version.as_ref(), &embedded)?;
 
@@ -129,7 +127,8 @@ pub fn publish_impure(
             .describe(&release.version, &release.tag)
             .map_err(|error| PublicationError::new(format!("{}: {error}", node.name)))?;
     }
-    let _artifact_roots = fetch_artifacts(&publishers, &replaced)?;
+    // The roots also keep the stored replacements from garbage collection.
+    let _artifact_roots = fetch_artifacts(&publishers)?;
 
     let name = release.version.to_string();
     progress(PublishEvent::Started {
@@ -145,7 +144,6 @@ pub fn publish_impure(
         fail_fast,
         progress,
     )?;
-    drop(staging);
     Ok(PublishReport {
         commit: release.commit,
         tag: name,
@@ -231,10 +229,19 @@ pub fn parse_artifacts(
     Ok(artifacts)
 }
 
-/// Links `files` into a new directory under their file names, for publishers that read a
-/// directory, such as the Python distributions.
-fn stage(files: &[PathBuf]) -> Result<tempfile::TempDir, PublicationError> {
-    let directory = tempfile::Builder::new()
+/// Read-only copies of the artifacts of one publisher in a directory of their own, under their
+/// file names, ready to be added to the store.
+#[derive(Debug)]
+struct Staged {
+    _root: tempfile::TempDir,
+    directory: PathBuf,
+    files: Vec<PathBuf>,
+}
+
+/// Copies `files` into a new directory. Every copy is read-only and not executable, so the store
+/// path of the directory depends on the bytes and names alone.
+fn stage(files: &[PathBuf]) -> Result<Staged, PublicationError> {
+    let root = tempfile::Builder::new()
         .prefix("presswerk-artifacts-")
         .tempdir()
         .map_err(|error| {
@@ -242,22 +249,33 @@ fn stage(files: &[PathBuf]) -> Result<tempfile::TempDir, PublicationError> {
                 "could not create a directory for artifacts: {error}"
             ))
         })?;
+    let directory = root.path().join("presswerk-artifacts");
+    let failed = |action: &str, path: &Path, error: std::io::Error| {
+        PublicationError::new(format!("could not {action} {}: {error}", path.display()))
+    };
+    std::fs::create_dir(&directory).map_err(|error| failed("create", &directory, error))?;
+    let mut copies = Vec::with_capacity(files.len());
     for file in files {
         let name = file
             .file_name()
             .ok_or_else(|| PublicationError::new(format!("{} has no file name", file.display())))?;
-        let link = directory.path().join(name);
-        if link.exists() {
+        let copy = directory.join(name);
+        if copy.exists() {
             return Err(PublicationError::new(format!(
                 "two artifacts of one publisher are named {}",
                 name.to_string_lossy()
             )));
         }
-        std::os::unix::fs::symlink(file, &link).map_err(|error| {
-            PublicationError::new(format!("could not link {}: {error}", file.display()))
-        })?;
+        std::fs::copy(file, &copy).map_err(|error| failed("copy", file, error))?;
+        std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o444))
+            .map_err(|error| failed("protect", &copy, error))?;
+        copies.push(copy);
     }
-    Ok(directory)
+    Ok(Staged {
+        _root: root,
+        directory,
+        files: copies,
+    })
 }
 
 /// The version of the publication: `--version`, or else the one SemVer version the artifacts
@@ -447,12 +465,20 @@ mod tests {
     }
 
     #[test]
-    fn staged_artifacts_keep_their_names() {
+    fn staged_artifacts_are_read_only_copies_under_their_names() {
         let directory = tempfile::tempdir().unwrap();
-        let file = directory.path().join("lib-1.0.0-py3-none-any.whl");
-        std::fs::write(&file, b"").unwrap();
+        let file = directory.path().join("image.tar.gz");
+        std::fs::write(&file, b"image").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
         let staged = stage(std::slice::from_ref(&file)).unwrap();
-        assert!(staged.path().join("lib-1.0.0-py3-none-any.whl").is_file());
+        let copy = staged.directory.join("image.tar.gz");
+        assert_eq!(staged.files, std::slice::from_ref(&copy));
+        assert_eq!(std::fs::read(&copy).unwrap(), b"image");
+        // Never executable, so an OCI image publisher reads it as an archive.
+        assert_eq!(
+            std::fs::metadata(&copy).unwrap().permissions().mode() & 0o777,
+            0o444
+        );
         stage(&[file.clone(), file]).unwrap_err();
     }
 }

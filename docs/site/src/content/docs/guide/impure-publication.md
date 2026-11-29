@@ -95,7 +95,9 @@ These options are only valid with `--impure`:
   `package.json` of an npm tarball, `Cargo.toml` of a crate, and `Chart.yaml` of a Helm chart. All
   of them must carry the same version, compared in PEP 440 for Python, and `--version`, if given,
   too. An OCI image publisher with one platform takes the image archive; its version annotation
-  comes from the run.
+  comes from the run. Presswerk adds a read-only copy of the files to the Nix store, so they are
+  named by their contents: a retry with the same files from another workspace changes nothing,
+  other bytes under the same version fail, and a file is never run as a program.
 
 ## Builds of a pull request
 

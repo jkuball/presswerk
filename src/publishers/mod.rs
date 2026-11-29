@@ -127,19 +127,29 @@ pub trait PublisherType: Publisher + Sized + 'static {
     }
 
     /// Points the declaration of one instance at archives produced outside the flake, for
-    /// `publish --impure --artifact`, and reads the version embedded in each. `files` are
-    /// absolute paths, each linked into `directory` under its file name, for types that read a
-    /// directory. Only the version is read; the publisher checks everything else as usual.
+    /// `publish --impure --artifact`, and reads the version embedded in each. `files` are local
+    /// copies to read; `stored` is the store path of the directory that holds the same files under
+    /// the same names, which the declaration must name. The store path follows from the contents,
+    /// so a retry recognizes the same files and other bytes never pass as them, and no file in it
+    /// is executable. Only the version is read; the publisher checks everything else as usual.
     fn replace_artifacts(
         _declaration: &mut Value,
         _files: &[PathBuf],
-        _directory: &Path,
+        _stored: &Path,
     ) -> Result<Vec<ReplacedArtifact>, String> {
         Err(format!(
             "{} publishers take no --artifact; their artifacts come from the flake",
             Self::NAME
         ))
     }
+}
+
+/// The path of `file` within the stored directory of replaced artifacts.
+pub(crate) fn stored_file(stored: &Path, file: &Path) -> Result<String, String> {
+    let name = file
+        .file_name()
+        .ok_or_else(|| format!("{} has no file name", file.display()))?;
+    Ok(stored.join(name).display().to_string())
 }
 
 /// Decodes one instance of a type, with whether its declaration is impure-only.

@@ -174,7 +174,7 @@ impl PublisherType for OciImage {
     fn replace_artifacts(
         declaration: &mut Value,
         files: &[PathBuf],
-        _directory: &Path,
+        stored: &Path,
     ) -> Result<Vec<crate::publishers::ReplacedArtifact>, String> {
         let platforms = declaration
             .get_mut("platforms")
@@ -188,7 +188,7 @@ impl PublisherType for OciImage {
             ));
         };
         for path in platforms.values_mut() {
-            *path = Value::String(file.display().to_string());
+            *path = Value::String(crate::publishers::stored_file(stored, file)?);
         }
         Ok(Vec::new())
     }

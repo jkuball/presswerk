@@ -179,7 +179,7 @@ impl PublisherType for Python {
     fn replace_artifacts(
         declaration: &mut Value,
         files: &[PathBuf],
-        directory: &Path,
+        stored: &Path,
     ) -> Result<Vec<ReplacedArtifact>, String> {
         let mut replaced = Vec::with_capacity(files.len());
         for file in files {
@@ -192,7 +192,7 @@ impl PublisherType for Python {
                 version: EmbeddedVersion::Pep440(version.to_owned()),
             });
         }
-        declaration["distributions"] = Value::String(directory.display().to_string());
+        declaration["distributions"] = Value::String(stored.display().to_string());
         Ok(replaced)
     }
 }

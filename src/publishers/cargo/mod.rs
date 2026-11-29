@@ -11,7 +11,7 @@ use crate::publication::{
 use crate::publishers::shared::secrets::Credential;
 use crate::publishers::{
     Completeness, Context, Description, EmbeddedVersion, Labels, Publisher, PublisherType,
-    ReplacedArtifact, WarningLevel, shared,
+    ReplacedArtifact, WarningLevel, shared, stored_file,
 };
 use package::LocalCrate;
 use registry::{CargoRegistry, HttpRegistry, IndexEntry};
@@ -149,7 +149,7 @@ impl PublisherType for Cargo {
     fn replace_artifacts(
         declaration: &mut Value,
         files: &[PathBuf],
-        _directory: &Path,
+        stored: &Path,
     ) -> Result<Vec<ReplacedArtifact>, String> {
         let [file] = files else {
             return Err(format!(
@@ -164,7 +164,7 @@ impl PublisherType for Cargo {
             return Err(format!("{} is no crate archive (.crate)", file.display()));
         }
         let version = package::embedded_version(file).map_err(|error| error.to_string())?;
-        declaration["crate"] = Value::String(file.display().to_string());
+        declaration["crate"] = Value::String(stored_file(stored, file)?);
         Ok(vec![ReplacedArtifact {
             path: file.clone(),
             version: EmbeddedVersion::SemVer(version),

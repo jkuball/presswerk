@@ -135,7 +135,7 @@ impl PublisherType for OciHelm {
     fn replace_artifacts(
         declaration: &mut Value,
         files: &[PathBuf],
-        _directory: &Path,
+        stored: &Path,
     ) -> Result<Vec<crate::publishers::ReplacedArtifact>, String> {
         let [file] = files else {
             return Err(format!(
@@ -158,7 +158,7 @@ impl PublisherType for OciHelm {
             .and_then(Value::as_str)
             .ok_or_else(|| format!("Chart.yaml in {} has no string version", file.display()))?;
         let version = crate::publishers::EmbeddedVersion::SemVer(version.to_owned());
-        declaration["chart"] = Value::String(file.display().to_string());
+        declaration["chart"] = Value::String(crate::publishers::stored_file(stored, file)?);
         Ok(vec![crate::publishers::ReplacedArtifact {
             path: file.clone(),
             version,

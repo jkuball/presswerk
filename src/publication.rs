@@ -10,7 +10,7 @@ use git2::{ErrorCode, ObjectType, Oid, Repository, Signature};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::error::Error;
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -734,7 +734,7 @@ pub fn publish_to_remote(
     }
 
     // The roots keep the artifacts from garbage collection until every publisher has run.
-    let _artifact_roots = fetch_artifacts(&publishers, &HashSet::new())?;
+    let _artifact_roots = fetch_artifacts(&publishers)?;
 
     let (tag_publisher, trusted_predecessor) = match tag_publisher.state(&release)? {
         RemoteState::Missing => {
@@ -807,14 +807,12 @@ pub(crate) fn check_secrets(session: &Session) -> Result<(), PublicationError> {
 }
 
 /// Fetches every artifact of the publishers from the store without building, before anything
-/// is written, except those of the publishers in `replaced`, whose files come from elsewhere.
+/// is written.
 pub(crate) fn fetch_artifacts(
     publishers: &[PublisherNode],
-    replaced: &HashSet<String>,
 ) -> Result<crate::artifacts::ArtifactRoots, PublicationError> {
     let artifacts: Vec<_> = publishers
         .iter()
-        .filter(|node| !replaced.contains(&node.name))
         .flat_map(|node| {
             node.publisher
                 .artifacts()
