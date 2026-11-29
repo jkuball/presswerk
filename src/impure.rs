@@ -204,7 +204,8 @@ pub fn parse_variables(arguments: &[String]) -> Result<BTreeMap<String, String>,
 }
 
 /// Reads `--artifact <publisher>=<path>` arguments into the files of each publisher, in the
-/// order given. Every path must be a file; it is made absolute.
+/// order given. Every path must be a file, or a link to one; it is made absolute, but keeps its
+/// file name, which names a Python distribution even when it links into the store.
 pub fn parse_artifacts(
     arguments: &[String],
 ) -> Result<BTreeMap<String, Vec<PathBuf>>, PublicationError> {
@@ -218,9 +219,10 @@ pub fn parse_artifacts(
                     "--artifact {argument:?} must have the form <type>.<name>=<path>, such as npm.lib=./lib.tgz"
                 ))
             })?;
-        let file = Path::new(path).canonicalize().map_err(|error| {
+        let file = std::path::absolute(path).map_err(|error| {
             PublicationError::new(format!("--artifact {address}: cannot read {path}: {error}"))
         })?;
+        // `is_file` follows links, as the copy into the store does.
         if !file.is_file() {
             return Err(PublicationError::new(format!(
                 "--artifact {address}: {path} is not a file"
@@ -481,6 +483,23 @@ mod tests {
         ] {
             parse_artifacts(&[invalid]).unwrap_err();
         }
+    }
+
+    #[test]
+    fn a_linked_artifact_keeps_the_name_it_is_given() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("0123-archive");
+        std::fs::write(&target, b"wheel").unwrap();
+        let link = directory.path().join("demo-1.0rc1-py3-none-any.whl");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let artifacts = parse_artifacts(&[format!("python.demo={}", link.display())]).unwrap();
+        assert_eq!(artifacts["python.demo"], std::slice::from_ref(&link));
+        let staged = stage(&artifacts["python.demo"]).unwrap();
+        let copy = staged.directory.join("demo-1.0rc1-py3-none-any.whl");
+        assert_eq!(staged.files, std::slice::from_ref(&copy));
+        // The copy holds the bytes, not the link.
+        assert!(!std::fs::symlink_metadata(&copy).unwrap().is_symlink());
+        assert_eq!(std::fs::read(&copy).unwrap(), b"wheel");
     }
 
     #[test]
