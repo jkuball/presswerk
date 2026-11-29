@@ -8,6 +8,7 @@
 //! SemVer pre-release, so it can never take a name a release needs.
 
 use crate::declaration::Purity;
+use crate::describe;
 use crate::evaluation::ReleaseDeclarationEvaluator;
 use crate::pep440;
 use crate::publication::{
@@ -317,43 +318,12 @@ pub fn resolve_version(
 /// from a commit.
 fn same_pep440_version(pep440: &str, version: &Version) -> bool {
     pep440::same_version(pep440, version)
-        || describe_pep440(version).is_some_and(|spelled| {
+        || describe::pep440_spelling(version).is_some_and(|spelled| {
             matches!(
                 (pep440::normalize(pep440), pep440::normalize(&spelled)),
                 (Ok(left), Ok(right)) if left == right
             )
         })
-}
-
-/// The PEP 440 spelling of a version in the form of `presswerk version describe`,
-/// `<base>-<label>.<seconds>.g<sha>`: `<base>.dev<N>`, where `N` is the commit seconds × 10⁹ plus
-/// the first seven hex digits of the SHA. `None` for any other version. It follows
-/// `describe::pep440_spelling` of `version describe` (#176), which replaces it once merged.
-fn describe_pep440(version: &Version) -> Option<String> {
-    if !version.build.is_empty() {
-        return None;
-    }
-    let parts: Vec<&str> = version.pre.as_str().split('.').collect();
-    let [label, seconds, sha] = parts.as_slice() else {
-        return None;
-    };
-    let sha = sha.strip_prefix('g')?;
-    if label.is_empty()
-        || !seconds.bytes().all(|byte| byte.is_ascii_digit())
-        || !matches!(sha.len(), 40 | 64)
-        || !sha
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        return None;
-    }
-    let seconds: u128 = seconds.parse().ok().filter(|seconds| *seconds > 0)?;
-    let prefix = u128::from_str_radix(&sha[..7], 16).ok()?;
-    let dev = seconds.checked_mul(1_000_000_000)?.checked_add(prefix)?;
-    Some(format!(
-        "{}.{}.{}.dev{dev}",
-        version.major, version.minor, version.patch
-    ))
 }
 
 #[cfg(test)]
@@ -429,7 +399,7 @@ mod tests {
         let version = Version::parse(&format!("1.2.4-pr123.1795962612.g{sha}")).unwrap();
         // 0x0123abc = 1194684.
         assert_eq!(
-            describe_pep440(&version).as_deref(),
+            describe::pep440_spelling(&version).as_deref(),
             Some("1.2.4.dev1795962612001194684")
         );
         resolve_version(
@@ -447,7 +417,7 @@ mod tests {
         let upper = format!("1.2.4-pr123.1795962612.g{}", sha.to_uppercase());
         for other in ["1.2.4-pr123.1", "1.2.4-pr.x.gabc", "1.2.4-rc.1", &upper] {
             assert_eq!(
-                describe_pep440(&Version::parse(other).unwrap()),
+                describe::pep440_spelling(&Version::parse(other).unwrap()),
                 None,
                 "{other}"
             );
