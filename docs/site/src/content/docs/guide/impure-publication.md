@@ -49,6 +49,8 @@ let
     publishers.npm.lib = {
       name = "@owner/lib";
       package = self.packages.x86_64-linux.lib-tarball;
+      registry = "https://registry.npmjs.org";
+      access = "public";
       tag = "presswerk";
       aliases = [ "latest" ];
       token.env = "NPM_TOKEN";

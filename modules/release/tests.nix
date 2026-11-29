@@ -2050,6 +2050,94 @@ in
       expected = [ true false ];
     };
 
+    # The profiles of the guide "Impure publication", with fixtures for the flake's packages.
+    "test the impure publication guide recipes evaluate" = {
+      expr =
+        let
+          release = {
+            sourceRoot = fixtureRoot;
+            versionFiles.cargo.example.cargoToml = cargoToml;
+            analyzer.gitmoji.enable = true;
+            publishers.github-release.default.repository = "owner/project";
+            publishers.oci-image.app = {
+              repository = "ghcr.io/owner/project";
+              platforms."linux/amd64" = image;
+              aliases = [ "latest" "{major}" ];
+              username.env = "GITHUB_ACTOR";
+              password.env = "GITHUB_TOKEN";
+            };
+            publishers.npm.lib = {
+              name = "@owner/lib";
+              package = image;
+              registry = "https://registry.npmjs.org";
+              access = "public";
+              tag = "presswerk";
+              aliases = [ "latest" ];
+              token.env = "NPM_TOKEN";
+            };
+          };
+          pr = mkBareRelease {
+            imports = [ release ];
+            impure = true;
+            publishers.github-release.default.enable = false;
+            publishers.oci-image.app.aliases = lib.mkForce [ "pr{var.pr}" ];
+            publishers.npm.lib.tag = lib.mkForce "pr";
+            publishers.npm.lib.aliases = lib.mkForce [ ];
+          };
+          docs = mkBareRelease {
+            imports = [ release ];
+            impure = true;
+            publishers.github-release.default.enable = false;
+            publishers.oci-image.app.enable = false;
+            publishers.npm.lib.enable = false;
+            publishers.oci-image.docs = {
+              repository = "ghcr.io/owner/project-docs";
+              platforms."linux/amd64" = image;
+              aliases = [ "pr{var.pr}" ];
+              username.env = "GITHUB_ACTOR";
+              password.env = "GITHUB_TOKEN";
+            };
+          };
+          main = mkBareRelease {
+            sourceRoot = fixtureRoot;
+            versionFiles.cargo.example.cargoToml = cargoToml;
+            analyzer.gitmoji.enable = true;
+            impure = true;
+            publishers.oci-image.app = {
+              repository = "ghcr.io/owner/project";
+              platforms."linux/amd64" = image;
+              tags = [ ];
+              aliases = [ "latest" ];
+              username.env = "GITHUB_ACTOR";
+              password.env = "GITHUB_TOKEN";
+            };
+          };
+          publishers = declaration: lib.mapAttrs (_type: builtins.attrNames) declaration.publishers;
+        in
+        {
+          release = succeeds (mkBareRelease release);
+          pr = {
+            inherit (pr) impure;
+            publishers = publishers pr;
+            aliases = pr.publishers.oci-image.app.aliases;
+            npmTag = pr.publishers.npm.lib.tag;
+          };
+          docs = publishers docs;
+          main = { inherit (main) impure; tags = main.publishers.oci-image.app.tags; };
+        };
+      expected = {
+        release = true;
+        pr = {
+          impure = true;
+          publishers = { cargo = [ ]; github-release = [ ]; npm = [ "lib" ]; oci-helm = [ ]; oci-image = [ "app" ]; python = [ ]; };
+          aliases = [ "pr{var.pr}" ];
+          npmTag = "pr";
+        };
+        docs = { cargo = [ ]; github-release = [ ]; npm = [ ]; oci-helm = [ ]; oci-image = [ "docs" ]; python = [ ]; };
+        main = { impure = true; tags = [ ]; };
+      };
+    };
+
     "test Presswerk self release uses the current schema" = {
       expr = {
         schemaMatches = self.presswerk.default.schemaVersion == defaults.schemaVersion;
