@@ -243,8 +243,12 @@ fn pep440(base: &Version, seconds: u64, sha: &str) -> Result<String> {
         .with_context(|| {
             format!("commit time {seconds} is too large for a PEP 440 development number")
         })?;
-    let release = pep440::to_pep440(base)?;
-    Ok(pep440::normalize(&format!("{release}.dev{dev}"))?)
+    // The base is always a release without pre-release or build metadata, so its core is its
+    // PEP 440 spelling; `normalize` validates the result.
+    let (major, minor, patch) = (base.major, base.minor, base.patch);
+    Ok(pep440::normalize(&format!(
+        "{major}.{minor}.{patch}.dev{dev}"
+    ))?)
 }
 
 fn short(commit: &str) -> &str {
