@@ -1,3 +1,4 @@
+use crate::describe::Format;
 use clap::{ArgAction, CommandFactory, Parser, Subcommand};
 use serde::Serialize;
 use std::num::NonZeroUsize;
@@ -34,6 +35,30 @@ pub enum Command {
         /// Maximum number of publisher nodes to check or publish at once.
         #[arg(long, default_value = "8", value_name = "N")]
         jobs: NonZeroUsize,
+    },
+    /// Work with the versions of commits.
+    Version {
+        #[command(subcommand)]
+        command: VersionCommand,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum VersionCommand {
+    /// Describe a commit as a version that sorts above the last release.
+    Describe {
+        /// The SemVer pre-release label, a single identifier; `dev` if not given. Not valid with `--format pep440`.
+        #[arg(long, value_name = "LABEL")]
+        label: Option<String>,
+        /// How to spell the version: `semver` as `<base>-<label>.<seconds>.g<sha>`, `pep440` as `<base>.dev<N>`.
+        #[arg(long, value_enum, default_value_t = Format::Semver, value_name = "FORMAT")]
+        format: Format,
+        /// Take the committed version plus one patch as the base instead of analyzing the commits since the last release, which needs the history and tags.
+        #[arg(long)]
+        no_analyze: bool,
+        /// Revision of the commit to describe.
+        #[arg(default_value = "HEAD")]
+        revision: String,
     },
 }
 

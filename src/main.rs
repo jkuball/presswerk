@@ -1,7 +1,8 @@
 use anyhow::Result;
 use clap::{CommandFactory, Parser};
 use presswerk::analysis::GitCliffAnalyzer;
-use presswerk::cli::{Cli, Command};
+use presswerk::cli::{Cli, Command, VersionCommand};
+use presswerk::describe::{DescribeOptions, describe};
 use presswerk::preparation::{
     ReleasePlan, build_head_preparation_plan, build_head_release_plan, is_worktree_dirty,
     prepare_release, render_plan,
@@ -175,6 +176,26 @@ fn run() -> Result<bool> {
                 }
             }
         },
+        Command::Version {
+            command:
+                VersionCommand::Describe {
+                    label,
+                    format,
+                    no_analyze,
+                    revision,
+                },
+        } => {
+            let options = DescribeOptions {
+                label,
+                format,
+                analyze: !no_analyze,
+            };
+            let description = describe(".", &revision, &options, &GitCliffAnalyzer)?;
+            if let Some(notice) = &description.notice {
+                errln!("note: {notice}");
+            }
+            outln!("{}", description.version);
+        }
     }
     Ok(successful)
 }

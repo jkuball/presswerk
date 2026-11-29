@@ -5,6 +5,7 @@ pub mod changelog;
 pub mod classification;
 pub mod cli;
 pub mod declaration;
+pub mod describe;
 pub mod evaluation;
 pub mod pep440;
 pub mod preparation;

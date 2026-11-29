@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- ✨ `presswerk version describe` describes a commit as a SemVer or PEP 440 version that sorts
+  above the last release, for builds of commits that are no release.
+
 ## [0.23.2] - 2026-11-25
 
 - 📝 Every release in the changelog starts with hand-written highlights and folds its commits
