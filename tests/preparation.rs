@@ -1296,3 +1296,42 @@ fn starts_the_first_release_as_a_pre_release() {
         ]
     );
 }
+
+#[test]
+fn promotes_a_pre_release_that_prepare_did_not_make() {
+    let repository = final_release_1_3_0();
+    repository.write("export", "implemented\n");
+    repository.commit("✨ Add export");
+    write_version(&repository, "1.4.0-preview.1");
+    repository.commit("🔖 Release v1.4.0-preview.1");
+    repository.annotated_tag("v1.4.0-preview.1");
+
+    let plan = plan_with_pre(&repository, "1.4.0-preview.1", None).unwrap();
+    assert_eq!(plan.series_base.as_ref().unwrap().tag, "v1.3.0");
+    assert_eq!(prepare_and_tag(&repository, &plan), "1.4.0");
+}
+
+#[test]
+fn continues_only_the_pre_releases_that_pre_prepares() {
+    let repository = final_release_1_3_0();
+    repository.write("export", "implemented\n");
+    repository.commit("✨ Add export");
+    write_version(&repository, "1.4.0-preview.1");
+    repository.commit("🔖 Release v1.4.0-preview.1");
+    repository.annotated_tag("v1.4.0-preview.1");
+    repository.write("export", "fixed\n");
+    repository.commit("🐛 Fix export");
+
+    let error = plan_with_pre(
+        &repository,
+        "1.4.0-preview.1",
+        Some(PreReleaseIdentifier::Rc),
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("1.4.0-preview.1 is not a pre-release that `--pre` continues"),
+        "{error}"
+    );
+}

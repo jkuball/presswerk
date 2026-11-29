@@ -1152,6 +1152,10 @@ fn accepts_every_step_of_a_pre_release_series_and_refuses_going_back() {
         ("1.4.0-rc.2", "2.0.0"),
         ("1.4.0-alpha.3", "1.4.0-beta.1"),
         ("1.4.0-beta.2", "1.4.0-rc.1"),
+        // Hand-made candidates outside what `--pre` prepares stay valid SemVer successors.
+        ("1.3.0", "1.4.0-preview.1"),
+        ("1.4.0-preview.1", "1.4.0-rc.1"),
+        ("1.4.0-preview.1", "1.4.0"),
     ] {
         assert!(
             is_valid_successor(&version(parent), &version(candidate)),
