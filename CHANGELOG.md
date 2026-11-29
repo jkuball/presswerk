@@ -8,6 +8,8 @@
   spelling, such as `1.4.0rc1`, and fail for any other pre-release.
 - ✨ npm publishers no longer need a `tag`: without one, final versions take `latest` and
   pre-releases their first identifier, such as `rc`, and a pre-release never takes `latest`.
+- ✨ `presswerk version describe` describes a commit as a SemVer or PEP 440 version that sorts
+  above the last release, for builds of commits that are no release.
 - ✨ `publish --impure` publishes a pre-release that is no release, such as the build of a pull
   request, without a tag, from the profile that `--profile` names, with `--artifact`, `--var`, and
   `--version`.

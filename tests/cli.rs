@@ -1252,3 +1252,115 @@ fn publish_impure_checks_everything_before_writing_anything() {
     );
     assert_eq!(repository.git(["tag", "--list"]), "");
 }
+
+fn committer_seconds(repository: &GitRepo, revision: &str) -> String {
+    repository.git(["log", "-1", "--format=%ct", revision])
+}
+
+#[test]
+fn version_describe_prints_only_the_version_on_stdout() {
+    let repository = release_repository();
+    let (seconds, sha) = (committer_seconds(&repository, "HEAD"), repository.head());
+
+    let output = presswerk_in(repository.path(), &["version", "describe"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("0.1.0-dev.{seconds}.g{sha}\n")
+    );
+    assert!(output.stderr.is_empty(), "{output:?}");
+
+    let again = presswerk_in(repository.path(), &["version", "describe", &sha]);
+    assert_eq!(again.stdout, output.stdout);
+
+    let pep440 = presswerk_in(
+        repository.path(),
+        &["version", "describe", "--format", "pep440", "HEAD"],
+    );
+    assert!(pep440.status.success(), "{pep440:?}");
+    let dev = seconds.parse::<u64>().unwrap() * 1_000_000_000
+        + u64::from_str_radix(&sha[..7], 16).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&pep440.stdout),
+        format!("0.1.0.dev{dev}\n")
+    );
+}
+
+#[test]
+fn version_describe_notes_the_minimum_patch_bump_on_stderr() {
+    let repository = ordinary_repository();
+
+    let output = presswerk_in(
+        repository.path(),
+        &["version", "describe", "--label", "pr7"],
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).starts_with("0.0.1-pr7."));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.starts_with("note: no commit up to ")
+            && stderr.contains("requires a release; using the minimum patch bump"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn version_describe_refuses_a_label_for_pep440() {
+    let output = presswerk(&[
+        "version", "describe", "--format", "pep440", "--label", "pr7",
+    ]);
+
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--label applies only"));
+}
+
+/// A clone of `origin` with only its last commit, as CI systems often check out.
+fn shallow_clone(origin: &GitRepo) -> tempfile::TempDir {
+    let clone = tempfile::tempdir().expect("create shallow clone directory");
+    let output = std::process::Command::new("git")
+        .args(["clone", "--quiet", "--depth=1"])
+        .arg(format!("file://{}", origin.path().display()))
+        .arg(clone.path())
+        .output()
+        .expect("run Git");
+    assert!(output.status.success(), "{output:?}");
+    assert!(clone.path().join(".git/shallow").exists());
+    clone
+}
+
+#[test]
+fn version_describe_works_without_analysis_in_a_shallow_clone() {
+    let origin = release_repository();
+    origin.write("more", "changed\n");
+    origin.commit("🐛 Fix a bug");
+    let clone = shallow_clone(&origin);
+    let (seconds, sha) = (committer_seconds(&origin, "HEAD"), origin.head());
+
+    let output = presswerk_in(clone.path(), &["version", "describe", "--no-analyze"]);
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("0.0.1-dev.{seconds}.g{sha}\n")
+    );
+}
+
+#[test]
+fn version_describe_refuses_analysis_in_a_shallow_clone_with_a_hint() {
+    let origin = release_repository();
+    origin.write("more", "changed\n");
+    origin.commit("🐛 Fix a bug");
+    let clone = shallow_clone(&origin);
+
+    let output = presswerk_in(clone.path(), &["version", "describe"]);
+
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("shallow clone") && stderr.contains("--no-analyze"),
+        "{stderr}"
+    );
+}

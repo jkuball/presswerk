@@ -30,6 +30,7 @@ pub struct ReleaseDeclarationEvaluator {
     /// The flake output `presswerk.<profile>`; `default` if unset.
     profile: Option<String>,
     purity: Purity,
+    allow_shallow: bool,
 }
 
 impl ReleaseDeclarationEvaluator {
@@ -50,6 +51,14 @@ impl ReleaseDeclarationEvaluator {
     pub fn with_profile(mut self, profile: impl Into<String>, purity: Purity) -> Self {
         self.profile = Some(profile.into());
         self.purity = purity;
+        self
+    }
+
+    /// Evaluate in a shallow clone too, for commands that need no history, such as
+    /// `version describe --no-analyze`. Without it, Nix refuses a shallow repository.
+    #[must_use]
+    pub fn allow_shallow(mut self) -> Self {
+        self.allow_shallow = true;
         self
     }
 
@@ -82,6 +91,9 @@ impl ReleaseDeclarationEvaluator {
             .map_err(|()| EvaluationError::InvalidRepositoryPath(workdir.clone()))?;
         url.query_pairs_mut()
             .append_pair("rev", &commit_id.to_string());
+        if self.allow_shallow && repository.is_shallow() {
+            url.query_pairs_mut().append_pair("shallow", "1");
+        }
         let flake_reference = format!("git+{url}");
 
         let profile = self.profile.as_deref().unwrap_or(DEFAULT_PROFILE);

@@ -21,8 +21,26 @@ fn reference_lists_every_command_with_its_usage() {
         .collect();
     assert_eq!(
         names,
-        ["presswerk plan", "presswerk prepare", "presswerk publish"]
+        [
+            "presswerk plan",
+            "presswerk prepare",
+            "presswerk publish",
+            "presswerk version"
+        ]
     );
+    let version = subcommand(&reference, "presswerk version");
+    let describe = subcommand(version, "presswerk version describe");
+    assert_eq!(
+        describe.usage,
+        "presswerk version describe [OPTIONS] [REVISION]"
+    );
+    assert_eq!(describe.arguments[0].defaults, ["HEAD"]);
+    let format = describe
+        .options
+        .iter()
+        .find(|option| option.long.as_deref() == Some("format"))
+        .unwrap();
+    assert_eq!(format.defaults, ["semver"]);
     assert_eq!(
         subcommand(&reference, "presswerk publish").usage,
         "presswerk publish [OPTIONS] [REVISION]"
