@@ -4,7 +4,9 @@ files. Publishers use that section as the release notes.
 The new section goes above the newest version section. When the changelog has no heading in the
 declared [heading](#heading) format, such as one written by another tool, the section goes above its
 first level-2 heading of any format, or at the end when it has none. A missing changelog is created
-with a `# Changelog` title.
+with a `# Changelog` title. A pre-release section lists the commits since the previous release; the
+final release of a [pre-release series](/guide/model/#pre-releases) lists every commit since the
+last final release, above the pre-release sections.
 
 ## Path
 

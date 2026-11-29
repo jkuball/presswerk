@@ -36,6 +36,14 @@ releases itself this way.
 
 [CI integration](../ci-integration/) describes what a CI setup has to provide and how to build one.
 
+### Continuous release candidates
+
+CI can prepare a release candidate instead of a final release. It runs `prepare --pre rc` on every
+push to the release branch and publishes each candidate, such as `1.4.0-rc.1` and `1.4.0-rc.2`. A
+person promotes the series to its final release by running `prepare` without `--pre`, from CI on
+demand or from their machine. The final release's notes cover everything since the last final
+release. [Pre-releases](../model/#pre-releases) describes how the version is chosen.
+
 ## Manual releases
 
 A person decides when to release. The steps are the same; only the trigger changes.

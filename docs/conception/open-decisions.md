@@ -41,7 +41,6 @@ relevant document and remove it from this list.
 
 - shape of the configuration for version files and replacements;
 - build metadata;
-- pre-release identifiers other than `rc` (`alpha`, `beta`) and switching between them;
 - default branch policy;
 - how an existing versioned repository without Presswerk tags is adopted (the first milestone
   only recognizes a committed `0.0.0` without a release tag as the fresh baseline);
