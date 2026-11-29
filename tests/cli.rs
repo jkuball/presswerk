@@ -1403,3 +1403,31 @@ fn version_describe_reads_an_impure_declaration() {
     let version = String::from_utf8_lossy(&output.stdout);
     assert!(version.starts_with("0.0.1-main."), "{version}");
 }
+
+#[test]
+fn publish_impure_works_in_a_shallow_clone() {
+    let origin = impure_repository(false);
+    origin.write("more", "changed\n");
+    origin.commit("🐛 Fix a bug");
+    let clone = shallow_clone(&origin);
+
+    let stderr = failure(&presswerk_in(
+        clone.path(),
+        &[
+            "publish",
+            "--impure",
+            "-p",
+            "main",
+            "--version",
+            "0.1.0-main.1",
+            "--var",
+            "channel=edge",
+        ],
+    ));
+
+    // It gets past the evaluation to the last check before any write.
+    assert!(
+        stderr.contains("for publishers.oci-image.image.password is not set"),
+        "{stderr}"
+    );
+}

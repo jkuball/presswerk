@@ -60,7 +60,9 @@ pub fn publish_impure(
         })
         .transpose()?;
 
+    // No history is needed, so a shallow clone, as CI checks out, works.
     let evaluated = ReleaseDeclarationEvaluator::new()
+        .allow_shallow()
         .with_profile(&request.profile, Purity::Impure { variables })
         .evaluate(repository_path, &request.revision)
         .map_err(|error| PublicationError::new(error.to_string()))?;
