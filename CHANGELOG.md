@@ -4,6 +4,8 @@
 
 - ✨ Version files now take `spelling = "pep440"`, which writes and reads versions such as
   `1.4.0rc1` for Python packaging.
+- ✨ Python publishers now publish `alpha`, `beta`, and `rc` pre-releases in their PEP 440
+  spelling, such as `1.4.0rc1`, and fail for any other pre-release.
 
 ## [0.23.2] - 2026-11-25
 

@@ -100,20 +100,25 @@ so a mismatched build leaves no release state behind. Nothing else is checked; t
 whether the metadata is valid. Its core metadata fields are sent with each upload unchanged, as
 `twine` and `uv publish` send them.
 
+Presswerk compares versions by PEP 440, in the spelling of the release version from the
+[built-in table](/reference/version-files/#spelling): a release keeps its version, and the
+pre-release `1.4.0-rc.1` is published as `1.4.0rc1`, `1.4.0-beta.2` as `1.4.0b2`, and
+`1.4.0-alpha.3` as `1.4.0a3`. A pre-release outside the table, such as `1.4.0-dev.1`, fails
+`plan` and `prepare`, and build metadata such as `1.4.0+build.5` fails too, because indexes refuse
+local versions.
+
 Keep the version in `pyproject.toml` among the release's
-[version files](/reference/version-files/):
+[version files](/reference/version-files/), spelled in PEP 440:
 
 ```nix presswerk-module
 {
   versionFiles.toml.pyproject = {
     path = "pyproject.toml";
     key = "project.version";
+    spelling = "pep440";
   };
 }
 ```
-
-Pre-release versions cannot be published yet, because
-their SemVer and PEP 440 spellings differ, such as `1.4.0-rc.1` and `1.4.0rc1`.
 
 ## Behavior
 
