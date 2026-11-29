@@ -138,7 +138,7 @@ that finishes after a newer one moves it back.
 A profile can publish something the release does not publish at all, such as a container image of
 the documentation site that a preview server pulls by its alias. The destination itself cannot
 depend on the pull request: a placeholder in a repository fails, and there is no publisher for a
-static site yet.
+static site yet ([#37](https://github.com/jkuball/presswerk/issues/37)).
 
 ```nix title="flake.nix"
 presswerk.docs = presswerk.lib.mkRelease {
