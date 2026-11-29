@@ -63,7 +63,7 @@ in
     impure = true;
     publishers.github-release.default.enable = false;
     publishers.oci-image.app.aliases = lib.mkForce [ "pr{var.pr}" ];
-    publishers.npm.lib.tag = "pr";
+    publishers.npm.lib.tag = lib.mkForce "pr";
     publishers.npm.lib.aliases = lib.mkForce [ ];
   };
 }
