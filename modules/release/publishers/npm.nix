@@ -70,7 +70,7 @@
             type = types.listOf types.nonEmptyStr;
             default = [ ];
             example = [ "latest" "release-{major}.{minor}" ];
-            description = "Dist-tags that follow the release line, such as `latest` or `release-{major}`, set through the registry's dist-tag API. ${aliasLib.rule} A registry without the dist-tag API leaves them unset with a warning.";
+            description = "Dist-tags that follow the release line, such as `latest` or `release-{major}`, set through the registry's dist-tag API. ${aliasLib.rule} ${aliasLib.impureRule} A registry without the dist-tag API leaves them unset with a warning.";
           };
 
           token = mkOption {
@@ -137,7 +137,8 @@
           let
             versionLike = builtins.filter looksLikeVersion (renderAliases npm);
           in
-          [
+          # A disabled publisher is left out of the declaration, so it is not checked either.
+          lib.optionals npm.enable [
             {
               assertion = (npm.token != null) != (npm.username != null && npm.password != null)
                 && (npm.token == null || (npm.username == null && npm.password == null));
@@ -156,6 +157,11 @@
               address = "npm.${name}";
               inherit (npm) aliases;
               hint = "the release's own dist-tag is tag";
+            })
+            (aliasLib.impureAssertion {
+              address = "npm.${name}";
+              inherit (npm) aliases;
+              inherit (config) impure;
             })
             {
               assertion = versionLike == [ ];

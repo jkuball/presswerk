@@ -7,6 +7,9 @@
   `--version`.
 - ✨ Under `publish --impure`, aliases move to the pre-release, still only forward, and may use
   `{var.<key>}` placeholders.
+- ✨ `impure = true` marks a declaration as only for `publish --impure`, and only such a declaration
+  may have an OCI image publisher without tags that moves nothing but its aliases.
+- ✨ Every publisher has an `enable` option, so a profile can leave out a publisher it imports.
 
 ## [0.23.2] - 2026-11-25
 

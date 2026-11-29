@@ -26,14 +26,14 @@
             type = types.listOf oci.tag;
             default = [ "{version}" ];
             example = [ "{version}" "v{version}" ];
-            description = "Tags of the release. Each contains `{version}`, which is replaced by the version, and may also use `{major}`, `{minor}`, and `{patch}`. A tag is never moved once it exists.";
+            description = "Tags of the release. Each contains `{version}`, which is replaced by the version, and may also use `{major}`, `{minor}`, `{patch}`, and the `{var.<key>}` placeholders of `publish --impure`. A tag is never moved once it exists. Only a declaration with `impure = true` may declare no tag, to move nothing but its aliases.";
           };
 
           aliases = mkOption {
             type = types.listOf oci.tag;
             default = [ ];
             example = [ "latest" "{major}" "{major}.{minor}" ];
-            description = "Floating tags, also called rolling tags, that follow the release line, such as `latest`, `{major}`, or `{major}.{minor}`. ${aliasLib.rule}";
+            description = "Floating tags, also called rolling tags, that follow the release line, such as `latest`, `{major}`, or `{major}.{minor}`. ${aliasLib.rule} ${aliasLib.impureRule}";
           };
 
           compression = {
@@ -104,16 +104,30 @@
 
       config = {
         publisherAliases = [ "oci" ];
+        # A disabled publisher is left out of the declaration, so it is not checked either.
         assertions = lib.concatLists (lib.mapAttrsToList
-          (name: image: [
+          (name: image: lib.optionals image.enable [
             {
               assertion = image.platforms != { };
               message = "publishers.oci-image.${name}.platforms must contain at least one image";
             }
             {
-              assertion = image.tags != [ ] && lib.all (lib.hasInfix "{version}") image.tags;
-              message = "publishers.oci-image.${name}.tags must contain {version} in every tag, and at least one tag, so every release has a tag of its own; declare tags that follow other versions under aliases";
+              assertion = lib.all (lib.hasInfix "{version}") image.tags;
+              message = "publishers.oci-image.${name}.tags must contain {version} in every tag, so every tag names one release; declare tags that follow other versions under aliases";
             }
+            {
+              assertion = image.tags != [ ] || config.impure;
+              message = "publishers.oci-image.${name}.tags must contain at least one tag, so every release has a tag of its own; only a declaration with impure = true may move nothing but its aliases";
+            }
+            {
+              assertion = image.tags != [ ] || image.aliases != [ ];
+              message = "publishers.oci-image.${name} needs at least one tag or alias";
+            }
+            (aliasLib.impureAssertion {
+              address = "oci-image.${name}";
+              inherit (image) aliases;
+              inherit (config) impure;
+            })
             (aliasLib.assertion {
               address = "oci-image.${name}";
               inherit (image) aliases;

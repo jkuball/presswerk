@@ -34,27 +34,35 @@
         (builtins.attrNames (lib.filterAttrs (_type: entry: entry != null) config.analyzer.conventional.catalog));
       catalogEmojis = map (entry: normalizedEmoji entry.emoji) catalogEntries;
       catalogShortcodes = map (entry: entry.shortcode) catalogEntries;
-      canonicalPublishers = builtins.removeAttrs config.publishers config.publisherAliases;
-      publisherAddresses = lib.concatLists (lib.mapAttrsToList
-        (type: publishers: map (name: "${type}.${name}") (builtins.attrNames publishers))
-        canonicalPublishers);
+      # A disabled publisher is left out of the declaration, as if it were not declared: the module
+      # system cannot remove an attribute that another module, such as an imported profile, sets.
+      declaredPublishers = builtins.removeAttrs config.publishers config.publisherAliases;
+      canonicalPublishers = lib.mapAttrs (_type: lib.filterAttrs (_name: publisher: publisher.enable)) declaredPublishers;
+      addressesOf = publishers: lib.concatLists (lib.mapAttrsToList
+        (type: instances: map (name: "${type}.${name}") (builtins.attrNames instances))
+        publishers);
+      publisherAddresses = addressesOf canonicalPublishers;
+      declaredAddresses = addressesOf declaredPublishers;
       publisherNodes = builtins.listToAttrs (lib.concatLists (lib.mapAttrsToList
         (type: publishers: lib.mapAttrsToList
           (name: publisher: lib.nameValuePair "${type}.${name}" publisher)
           publishers)
         canonicalPublishers));
+      # Edges to a disabled publisher are dropped with it.
       resolvePublisherAfter = address:
-        publisherNodes.${address}.after
-        ++ builtins.filter
-          (other: builtins.elem address publisherNodes.${other}.before)
-          publisherAddresses;
+        lib.optionals (publisherNodes ? ${address}) (
+          builtins.filter (dependency: builtins.elem dependency publisherAddresses) publisherNodes.${address}.after
+          ++ builtins.filter
+            (other: builtins.elem address publisherNodes.${other}.before)
+            publisherAddresses
+        );
       publisherReferences = lib.concatLists (lib.mapAttrsToList
         (address: publisher:
           map (reference: { inherit address reference; option = "after"; }) publisher.after
           ++ map (reference: { inherit address reference; option = "before"; }) publisher.before)
         publisherNodes);
       unknownPublisherReferences = builtins.filter
-        ({ reference, ... }: !(builtins.elem reference publisherAddresses))
+        ({ reference, ... }: !(builtins.elem reference declaredAddresses))
         publisherReferences;
       selfDependentPublishers = lib.unique (map
         ({ address, ... }: address)
@@ -77,8 +85,14 @@
       # pushed, so every instance claims what it writes, rendered with the sample version. The CLI
       # renders the same templates again with the version it releases.
       sampleVersion = "1.2.3";
+      # A `{var.<key>}` placeholder of `publish --impure` stays as written; its value is only known
+      # to the CLI.
       renderTemplate = builtins.replaceStrings [ "{version}" "{major}" "{minor}" "{patch}" ]
         ([ sampleVersion ] ++ lib.splitString "." sampleVersion);
+      # Replaces every `{var.<key>}` placeholder by `value`, to check what a template renders to.
+      fillVariables = value: template: lib.concatMapStrings
+        (part: if builtins.isList part then value else part)
+        (builtins.split "[{]var[.][A-Za-z0-9_-]+[}]" template);
       publisherClaims = lib.concatLists (lib.mapAttrsToList
         (address: publisher: map
           (claim: claim // {
@@ -343,6 +357,13 @@
         }:
         { name, ... }: {
           options = {
+            enable = mkOption {
+              type = types.bool;
+              default = true;
+              example = false;
+              description = "Whether the publisher is part of the release. A disabled publisher is left out of the declaration, together with the `after` and `before` edges that name it, such as a GitHub Release in a profile for `publish --impure` that imports the release's publishers.";
+            };
+
             after = mkOption ({
               type = types.listOf types.nonEmptyStr;
               default = afterDefault;
@@ -416,6 +437,12 @@
           type = types.nonEmptyStr;
           defaultText = lib.literalMD "read from the [version files](https://presswerk.dev/reference/version-files/)";
           description = "Release version; every version file must declare the same one.";
+        };
+
+        impure = mkOption {
+          type = types.bool;
+          default = false;
+          description = "Whether the declaration is only for `presswerk publish --impure`, such as a profile for the builds of pull requests. Every other command, `plan` and `prepare` included, refuses it, so it can never produce a release. Only such a declaration may have an OCI image publisher without tags, which moves nothing but its aliases.";
         };
 
         stable = mkOption {
@@ -648,7 +675,7 @@
             } // lib.optionalAttrs (valueExample != null) { example = valueExample; });
           });
           # The version that claims and templates are rendered with; its parts differ.
-          inherit sampleVersion renderTemplate;
+          inherit sampleVersion renderTemplate fillVariables;
         };
 
         analyzer.gitmoji.catalog = lib.mapAttrs (_shortcode: lib.mapAttrs (_field: lib.mkDefault)) gitmojiCatalog;

@@ -1858,6 +1858,111 @@ in
       expected = false;
     };
 
+    "test only an impure declaration carries the impure flag" = {
+      expr = {
+        pure = defaults ? impure;
+        impure = (mkRelease {
+          inherit sourceRoot;
+          versionFiles.cargo.presswerk = { };
+          impure = true;
+        }).impure;
+      };
+      expected = {
+        pure = false;
+        impure = true;
+      };
+    };
+
+    "test a disabled publisher leaves the declaration with its edges" = {
+      expr =
+        let
+          release = {
+            sourceRoot = fixtureRoot;
+            versionFiles.cargo.example.cargoToml = cargoToml;
+            imports = [ publisher ];
+            publishers.github-release.default.after = [ ];
+            publishers.oci-image.image = imagePublisher // {
+              before = [ "github-release.default" ];
+            };
+            publishers.oci-image.debug = imagePublisher // {
+              tags = [ "{version}-debug" ];
+              after = [ "github-release.default" ];
+            };
+          };
+          profile = mkRelease {
+            imports = [ release ];
+            publishers.github-release.default.enable = false;
+            # A disabled publisher is not checked, even if it is incomplete.
+            publishers.oci-image.broken = { enable = false; platforms = { }; };
+          };
+        in
+        {
+          release = (mkRelease release).publishers.github-release.default.after;
+          github = profile.publishers.github-release;
+          images = builtins.attrNames profile.publishers.oci-image;
+          debugAfter = profile.publishers.oci-image.debug.after;
+        };
+      expected = {
+        release = [ "oci-image.image" ];
+        github = { };
+        images = [ "debug" "image" ];
+        debugAfter = [ ];
+      };
+    };
+
+    "test only an impure declaration has OCI images without tags" = {
+      expr = map
+        (settings: succeeds (mkRelease ({
+          sourceRoot = fixtureRoot;
+          versionFiles.cargo.example.cargoToml = cargoToml;
+          publishers.oci-image.default = imagePublisher // { tags = [ ]; } // settings.image;
+        } // builtins.removeAttrs settings [ "image" ])).publishers.oci-image)
+        [
+          { impure = true; image.aliases = [ "latest" ]; }
+          { image.aliases = [ "latest" ]; }
+          # Something has to move.
+          { impure = true; image = { }; }
+          # An impure declaration never moves an alias that follows part of the version.
+          { impure = true; image.aliases = [ "latest" "{major}" ]; }
+          { impure = true; image = { tags = [ "{version}" ]; aliases = [ "{major}.{minor}" ]; }; }
+        ];
+      expected = [ true false false false false ];
+    };
+
+    "test OCI tags and aliases may use variables" = {
+      expr = map
+        (oci: succeeds (mkRelease {
+          sourceRoot = fixtureRoot;
+          versionFiles.cargo.example.cargoToml = cargoToml;
+          publishers.oci-image.default = imagePublisher // oci;
+        }).publishers.oci-image)
+        [
+          { aliases = [ "pr{var.pr}" ]; }
+          { tags = [ "{version}-{var.flavor}" ]; }
+          { aliases = [ "pr{var.p.r}" ]; }
+          { aliases = [ "pr{var.}" ]; }
+        ];
+      expected = [ true true false false ];
+    };
+
+    "test npm aliases of an impure declaration follow no part of the version" = {
+      expr = map
+        (aliases: succeeds (mkRelease {
+          sourceRoot = fixtureRoot;
+          versionFiles.cargo.example.cargoToml = cargoToml;
+          impure = true;
+          publishers.npm.default = npmPublisher // {
+            tag = "pr";
+            inherit aliases;
+          };
+        }).publishers.npm)
+        [
+          [ "pr{var.pr}" ]
+          [ "release-{major}" ]
+        ];
+      expected = [ true false ];
+    };
+
     "test Presswerk self release uses the current schema" = {
       expr = {
         schemaMatches = self.presswerk.default.schemaVersion == defaults.schemaVersion;
