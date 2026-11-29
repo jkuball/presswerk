@@ -1175,7 +1175,9 @@ fn prepares_a_release_candidate_series_and_promotes_it() {
         subjects(&plan),
         [
             "📝 Document export",
+            "🔖 Release v1.4.0-rc.2",
             "🐛 Fix export on macOS",
+            "🔖 Release v1.4.0-rc.1",
             "✨ Add export"
         ]
     );
@@ -1286,6 +1288,11 @@ fn starts_the_first_release_as_a_pre_release() {
     assert_eq!(plan.next_version, Some(Version::new(0, 1, 0)));
     assert_eq!(
         subjects(&plan),
-        ["🐛 Fix the feature", "✨ Add a feature", "🎉 Begin project"]
+        [
+            "🐛 Fix the feature",
+            "🔖 Release v0.1.0-rc.1",
+            "✨ Add a feature",
+            "🎉 Begin project"
+        ]
     );
 }

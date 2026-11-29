@@ -713,26 +713,30 @@ fn conventional_release_commits_are_not_changes() {
 }
 
 #[test]
-fn gitmoji_release_commits_are_not_changes() {
+fn gitmoji_release_commits_follow_the_catalog() {
     let repository = GitRepo::new();
     let root = commit_file(&repository, "root", "🎉 Begin project");
-    commit_file(&repository, "release", "🔖 Release v1.4.0-rc.1");
+    let release = commit_file(&repository, "release", "🔖 Release v1.4.0-rc.1");
     let fix = commit_file(&repository, "fix", "🐛 Fix export");
-    let other = commit_file(&repository, "other", "🔖 Release notes for the website");
     let candidate = commit_file(&repository, "candidate", "🔖 Release v1.4.0-rc.2");
     let mut catalog = gitmoji_catalog();
-    catalog.get_mut("bookmark").unwrap().semver = Some(Bump::Patch);
+    catalog.get_mut("bookmark").unwrap().semver = Some(Bump::Major);
 
-    let range = CommitRange::between(repository.path(), root, &candidate).unwrap();
+    // A release commit inside the range, such as an earlier pre-release of a series, is a
+    // `bookmark` commit like any other; only the candidate itself is excluded.
+    let range = CommitRange::between(repository.path(), root, &candidate)
+        .unwrap()
+        .excluding(candidate.parse().unwrap());
     let analysis = GitCliffAnalyzer
         .analyze(&range, &gitmoji(catalog), &tag())
         .unwrap();
 
     let mut analyzed = ids(&analysis);
     analyzed.sort_unstable();
-    let mut expected = vec![fix.as_str(), other.as_str()];
+    let mut expected = vec![release.as_str(), fix.as_str()];
     expected.sort_unstable();
     assert_eq!(analyzed, expected);
+    assert_eq!(analysis.bump, Some(Bump::Major));
 }
 
 #[test]

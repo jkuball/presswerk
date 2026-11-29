@@ -330,10 +330,6 @@ fn analyzed_commit(
     tag: &Tag,
 ) -> Option<AnalyzedCommit> {
     let subject = subject_line(message);
-    // Release commits are no changes; a pre-release series has them inside its range.
-    if is_release_subject(subject, analyzer, tag) {
-        return None;
-    }
     match analyzer {
         declaration::Analyzer::Gitmoji { gitmoji } => {
             let parsed = parse_gitmoji_subject(subject, &gitmoji.catalog)?;
@@ -347,6 +343,9 @@ fn analyzed_commit(
             })
         }
         declaration::Analyzer::Conventional { conventional } => {
+            if is_release_subject(subject, analyzer, tag) {
+                return None;
+            }
             let parsed = parse_conventional_commit(message, &conventional.catalog)?;
             Some(AnalyzedCommit {
                 id: id.to_string(),
@@ -379,10 +378,6 @@ fn reverted_outside_range(
     tag: &Tag,
 ) -> Option<AnalyzedCommit> {
     let subject = subject_line(message);
-    // Release commits are no changes; a pre-release series has them inside its range.
-    if is_release_subject(subject, analyzer, tag) {
-        return None;
-    }
     match analyzer {
         declaration::Analyzer::Gitmoji { gitmoji } => {
             let Some(entry) = gitmoji.catalog.get("rewind") else {
