@@ -12,9 +12,10 @@ use std::str::FromStr;
 
 /// The PEP 440 spelling of `version`.
 ///
-/// Releases stay as they are: `1.2.3`. Pre-releases of the exact forms `alpha.N` or `a.N`,
-/// `beta.N` or `b.N`, and `rc.N`, `c.N`, `pre.N`, or `preview.N` become `1.2.3aN`, `1.2.3bN`,
-/// and `1.2.3rcN`. Every other pre-release and any build metadata is an error.
+/// Releases stay as they are: `1.2.3`. Pre-releases of the exact forms `alpha.N`, `beta.N`, and
+/// `rc.N` become `1.2.3aN`, `1.2.3bN`, and `1.2.3rcN`. Every other pre-release, including other
+/// spellings such as `a.N` or `c.N`, and any build metadata is an error, so that two SemVer
+/// versions never share one PEP 440 version.
 pub fn to_pep440(version: &Version) -> Result<String, Pep440Error> {
     if version.build != BuildMetadata::EMPTY {
         return Err(Pep440Error::BuildMetadata(version.clone()));
@@ -30,9 +31,9 @@ pub fn to_pep440(version: &Version) -> Result<String, Pep440Error> {
         .split_once('.')
         .ok_or_else(unsupported)?;
     let kind = match identifier {
-        "alpha" | "a" => "a",
-        "beta" | "b" => "b",
-        "rc" | "c" | "pre" | "preview" => "rc",
+        "alpha" => "a",
+        "beta" => "b",
+        "rc" => "rc",
         _ => return Err(unsupported()),
     };
     if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -126,7 +127,7 @@ impl fmt::Display for Pep440Error {
             Self::UnsupportedPrerelease(version) => write!(
                 formatter,
                 "version {version} has no PEP 440 spelling; only pre-releases of the forms \
-                 alpha.N, a.N, beta.N, b.N, rc.N, c.N, pre.N, and preview.N have one"
+                 alpha.N, beta.N, and rc.N have one"
             ),
             Self::BuildMetadata(version) => write!(
                 formatter,
@@ -168,13 +169,9 @@ mod tests {
     fn known_prereleases_follow_the_table() {
         for (version, expected) in [
             ("1.2.3-alpha.1", "1.2.3a1"),
-            ("1.2.3-a.2", "1.2.3a2"),
             ("1.2.3-beta.0", "1.2.3b0"),
-            ("1.2.3-b.10", "1.2.3b10"),
+            ("1.2.3-beta.10", "1.2.3b10"),
             ("1.2.3-rc.1", "1.2.3rc1"),
-            ("1.2.3-c.3", "1.2.3rc3"),
-            ("1.2.3-pre.4", "1.2.3rc4"),
-            ("1.2.3-preview.5", "1.2.3rc5"),
         ] {
             assert_eq!(to_pep440(&semver(version)).unwrap(), expected, "{version}");
         }
@@ -184,6 +181,11 @@ mod tests {
     fn other_prereleases_fail() {
         for version in [
             "1.2.3-rc",
+            "1.2.3-a.1",
+            "1.2.3-b.1",
+            "1.2.3-c.1",
+            "1.2.3-pre.1",
+            "1.2.3-preview.1",
             "1.2.3-rc.1.2",
             "1.2.3-rc.x",
             "1.2.3-dev.1",

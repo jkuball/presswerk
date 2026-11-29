@@ -436,15 +436,13 @@ in
       };
     };
 
-    "test SemVer files keep their spelling next to a file spelled in PEP 440" = {
-      expr = map
-        (cargo: (mkRelease {
-          sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = builtins.baseNameOf cargo;
-          versionFiles.toml.pyproject = pep440Pyproject pep440PyprojectFixture;
-        }).version)
-        [ rcCargoTomlFixture aliasCargoTomlFixture ];
-      expected = [ "1.2.3-rc.1" "1.2.3-c.1" ];
+    "test SemVer files agree with a file spelled in PEP 440" = {
+      expr = (mkRelease {
+        sourceRoot = fixtureRoot;
+        versionFiles.cargo.example.cargoToml = builtins.baseNameOf rcCargoTomlFixture;
+        versionFiles.toml.pyproject = pep440Pyproject pep440PyprojectFixture;
+      }).version;
+      expected = "1.2.3-rc.1";
     };
 
     "test files spelled in PEP 440 must carry the version" = {
@@ -454,8 +452,8 @@ in
           versionFiles.cargo.example.cargoToml = builtins.baseNameOf cargo;
           versionFiles.toml.pyproject = pep440Pyproject pep440PyprojectFixture;
         }))
-        [ cargoTomlFixture devCargoTomlFixture ];
-      expected = [ false false ];
+        [ cargoTomlFixture devCargoTomlFixture aliasCargoTomlFixture ];
+      expected = [ false false false ];
     };
 
     "test a file spelled in PEP 440 must hold the normalized spelling" = {

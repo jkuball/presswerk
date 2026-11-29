@@ -935,8 +935,7 @@ mod tests {
         assert_eq!(
             describe("1.4.0-dev.1").unwrap_err(),
             "Python publishers cannot release this version: version 1.4.0-dev.1 has no PEP 440 \
-             spelling; only pre-releases of the forms alpha.N, a.N, beta.N, b.N, rc.N, c.N, \
-             pre.N, and preview.N have one"
+             spelling; only pre-releases of the forms alpha.N, beta.N, and rc.N have one"
         );
     }
 

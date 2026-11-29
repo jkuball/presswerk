@@ -27,7 +27,7 @@
       spellingOption = mkOption {
         type = types.enum [ "semver" "pep440" ];
         default = "semver";
-        description = "How the file spells the version: `semver` writes it as it is, such as `1.2.3-rc.1`; `pep440` writes the PEP 440 spelling for Python packaging, such as `1.2.3rc1`. PEP 440 spells only releases and the pre-releases `alpha.N`, `beta.N`, and `rc.N`, with the aliases `a.N`, `b.N`, `c.N`, `pre.N`, and `preview.N`; prepare fails for any other version.";
+        description = "How the file spells the version: `semver` writes it as it is, such as `1.2.3-rc.1`; `pep440` writes the PEP 440 spelling for Python packaging, such as `1.2.3rc1`. PEP 440 spells only releases and the pre-releases `alpha.N`, `beta.N`, and `rc.N`; prepare fails for any other version.";
       };
       # The SemVer version that a version file spelled in PEP 440 carries, as the CLI reads it: the
       # normalized spelling of a release or of an `a`, `b`, or `rc` pre-release.
@@ -42,15 +42,6 @@
           throw "${file} contains ${builtins.toJSON spelled}, which is not the normalized PEP 440 spelling of a release or of an a, b, or rc pre-release"
         else if builtins.elemAt parts 3 == null then release
         else "${release}-${identifier}.${builtins.elemAt parts 5}";
-      # The PEP 440 spelling of a SemVer version, as the CLI writes it, or null if it has none.
-      semverToPep440 = version:
-        let
-          parts = builtins.match "([0-9]+\\.[0-9]+\\.[0-9]+)(-(alpha|a|beta|b|rc|c|pre|preview)\\.(0|[1-9][0-9]*))?" version;
-          kind = { alpha = "a"; a = "a"; beta = "b"; b = "b"; rc = "rc"; c = "rc"; pre = "rc"; preview = "rc"; };
-        in
-        if parts == null then null
-        else if builtins.elemAt parts 1 == null then builtins.elemAt parts 0
-        else "${builtins.elemAt parts 0}${kind.${builtins.elemAt parts 2}}${builtins.elemAt parts 3}";
       readSource = path: builtins.readFile (config.sourceRoot + "/${path}");
       # The version files that the flake reads, with the version as each file spells it.
       readVersionFiles =
@@ -86,8 +77,6 @@
             value = lib.removeSuffix "\r" (lib.removeSuffix "\n" (readSource plain.path));
           })
           config.versionFiles.plain;
-      semverVersionFiles = builtins.filter (file: file.spelling == "semver") readVersionFiles;
-      pep440VersionFiles = builtins.filter (file: file.spelling == "pep440") readVersionFiles;
       # Every commit analyzer lives under `analyzer` and has an `enable` option; a release enables
       # exactly one of them. A disabled analyzer's settings are ignored.
       analyzerNames = [ "gitmoji" "conventional" ];
@@ -758,18 +747,6 @@
             assertion = config.stable || versionMajor == "0";
             message = "stable may be false only while the version's major component is 0";
           }
-        ]
-        ++ map
-          (file:
-            let spelled = semverToPep440 config.version; in {
-              assertion = spelled != null && file.value == spelled;
-              message =
-                if spelled == null
-                then "${file.file} is spelled in PEP 440, but version ${config.version} has no PEP 440 spelling; only releases and alpha, beta, and rc pre-releases have one"
-                else "${file.file} contains ${builtins.toJSON file.value}, but version ${config.version} is spelled ${spelled} in PEP 440";
-            })
-          pep440VersionFiles
-        ++ [
           {
             assertion = builtins.length enabledAnalyzers == 1;
             message =
@@ -796,18 +773,14 @@
           }
         ];
 
-        # Files spelled in PEP 440 define the version only when no file spells it in SemVer,
-        # because SemVer keeps the exact spelling, such as `c.1` for `rc1`. The assertions above
-        # check them against the version either way.
-        version = lib.mkMerge (
-          map (file: lib.mkDefinition { inherit (file) file value; }) semverVersionFiles
-          ++ lib.optionals (semverVersionFiles == [ ]) (map
-            (file: lib.mkDefinition {
-              inherit (file) file;
-              value = pep440ToSemver file.file file.value;
-            })
-            pep440VersionFiles)
-        );
+        # Every file defines the version in SemVer; a file spelled in PEP 440 decodes its
+        # spelling first, which the strict table makes unambiguous.
+        version = lib.mkMerge (map
+          (file: lib.mkDefinition {
+            inherit (file) file;
+            value = if file.spelling == "pep440" then pep440ToSemver file.file file.value else file.value;
+          })
+          readVersionFiles);
       };
     };
 }

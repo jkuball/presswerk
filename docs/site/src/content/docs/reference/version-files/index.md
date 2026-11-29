@@ -167,18 +167,17 @@ There is no general conversion from SemVer to PEP 440, so `"pep440"` spells only
 | SemVer | PEP 440 |
 | --- | --- |
 | `1.4.0` | `1.4.0` |
-| `1.4.0-alpha.1` or `1.4.0-a.1` | `1.4.0a1` |
-| `1.4.0-beta.1` or `1.4.0-b.1` | `1.4.0b1` |
-| `1.4.0-rc.1`, `1.4.0-c.1`, `1.4.0-pre.1`, or `1.4.0-preview.1` | `1.4.0rc1` |
+| `1.4.0-alpha.1` | `1.4.0a1` |
+| `1.4.0-beta.1` | `1.4.0b1` |
+| `1.4.0-rc.1` | `1.4.0rc1` |
 
-`prepare` fails for any other version, such as `1.4.0-dev.1` or one with build metadata, instead
-of guessing a spelling. A file spelled in PEP 440 must hold exactly the spelling from the table;
+`prepare` fails for any other version, such as `1.4.0-dev.1`, `1.4.0-c.1`, or one with build
+metadata, instead of guessing a spelling, so two SemVer versions never share one Python version. A file spelled in PEP 440 must hold exactly the spelling from the table;
 the flake and the CLI refuse other forms that PEP 440 would normalize, such as `1.4.0-rc.1` or
 `1.4.0.0`.
 
-The file carries the release's version if its spelling matches. When no file spells the version in
-SemVer, such as in a project with only `pyproject.toml`, the flake reads `1.4.0a1`, `1.4.0b1`, and
-`1.4.0rc1` as `1.4.0-alpha.1`, `1.4.0-beta.1`, and `1.4.0-rc.1`.
+The flake and the CLI read the spelling back through the same table, `1.4.0rc1` as `1.4.0-rc.1`,
+and compare it with the other version files like any version.
 
 ## Other formats
 

@@ -20,69 +20,9 @@ pub trait VersionFileWriter {
         true
     }
 
-    /// How the file spells the version. A file spelled in PEP 440 reads back `alpha`, `beta`,
-    /// and `rc` pre-releases, so compare its version with [`same_version`].
-    fn spelling(&self) -> Spelling {
-        Spelling::Semver
-    }
-
     fn read_version(&self, contents: &str) -> Result<Version, VersionFileError>;
 
     fn write_version(&self, contents: &str, version: &Version) -> Result<String, VersionFileError>;
-}
-
-/// Whether `read`, read from a version file with `spelling`, is the version `expected`. A file
-/// spelled in PEP 440 carries `expected` when it carries the same PEP 440 spelling, so that
-/// `1.2.3rc1` carries both `1.2.3-rc.1` and `1.2.3-c.1`.
-pub fn same_version(spelling: Spelling, read: &Version, expected: &Version) -> bool {
-    match spelling {
-        Spelling::Semver => read == expected,
-        Spelling::Pep440 => matches!(
-            (pep440::to_pep440(read), pep440::to_pep440(expected)),
-            (Ok(read), Ok(expected)) if read == expected
-        ),
-    }
-}
-
-/// The versions of `files`, which must all carry the same one, with the spelling of the file it
-/// was taken from. A file spelled in SemVer is preferred, because it keeps the version's exact
-/// spelling.
-pub fn consistent_version<'a>(
-    files: impl IntoIterator<Item = (&'a str, Spelling, Version)>,
-) -> Result<(Version, Spelling), VersionFileError> {
-    let files: Vec<_> = files.into_iter().collect();
-    let Some((path, spelling, version)) = files
-        .iter()
-        .find(|(_, spelling, _)| spelling.is_semver())
-        .or_else(|| files.first())
-    else {
-        return Err(VersionFileError::Invalid(
-            "at least one version file that carries the version is required".into(),
-        ));
-    };
-    for (other_path, other_spelling, other) in &files {
-        let compared = if spelling.is_semver() {
-            *other_spelling
-        } else {
-            Spelling::Pep440
-        };
-        if !same_version(compared, other, version) {
-            return Err(VersionFileError::Invalid(format!(
-                "version files disagree: {path} contains {}, but {other_path} contains {}",
-                spelled(*spelling, version),
-                spelled(*other_spelling, other)
-            )));
-        }
-    }
-    Ok((version.clone(), *spelling))
-}
-
-/// `version` as a file with `spelling` writes it, or as SemVer if it has no such spelling.
-fn spelled(spelling: Spelling, version: &Version) -> String {
-    match spelling {
-        Spelling::Semver => version.to_string(),
-        Spelling::Pep440 => pep440::to_pep440(version).unwrap_or_else(|_| version.to_string()),
-    }
 }
 
 /// The files of the commit that version files are read from, for writers that look beyond their
@@ -125,10 +65,6 @@ impl<T: VersionFileWriter + ?Sized> VersionFileWriter for &T {
         (**self).reads_version()
     }
 
-    fn spelling(&self) -> Spelling {
-        (**self).spelling()
-    }
-
     fn read_version(&self, contents: &str) -> Result<Version, VersionFileError> {
         (**self).read_version(contents)
     }
@@ -141,10 +77,6 @@ impl<T: VersionFileWriter + ?Sized> VersionFileWriter for &T {
 impl VersionFileWriter for TomlVersionFile {
     fn path(&self) -> &str {
         &self.path
-    }
-
-    fn spelling(&self) -> Spelling {
-        self.spelling
     }
 
     fn read_version(&self, contents: &str) -> Result<Version, VersionFileError> {
@@ -240,10 +172,6 @@ impl VersionFileWriter for JsonVersionFile {
         &self.path
     }
 
-    fn spelling(&self) -> Spelling {
-        self.spelling
-    }
-
     fn read_version(&self, contents: &str) -> Result<Version, VersionFileError> {
         let (_, version) = self.locate(contents)?;
         parse_spelled(&self.path, self.spelling, &version)
@@ -261,10 +189,6 @@ impl VersionFileWriter for JsonVersionFile {
 impl VersionFileWriter for PlainVersionFile {
     fn path(&self) -> &str {
         &self.path
-    }
-
-    fn spelling(&self) -> Spelling {
-        self.spelling
     }
 
     fn read_version(&self, contents: &str) -> Result<Version, VersionFileError> {
@@ -310,10 +234,6 @@ impl RegexVersionFile {
 impl VersionFileWriter for RegexVersionFile {
     fn path(&self) -> &str {
         &self.path
-    }
-
-    fn spelling(&self) -> Spelling {
-        self.spelling
     }
 
     fn read_version(&self, contents: &str) -> Result<Version, VersionFileError> {
@@ -632,18 +552,26 @@ impl VersionFileWriter for BadgeVersionFile {
 pub fn check_consistent_versions(
     files: &[(&dyn VersionFileWriter, &str)],
 ) -> Result<Version, VersionFileError> {
-    let versions = files
-        .iter()
-        .filter(|(writer, _)| writer.reads_version())
-        .map(|(writer, contents)| {
-            Ok((
-                writer.path(),
-                writer.spelling(),
-                writer.read_version(contents)?,
-            ))
-        })
-        .collect::<Result<Vec<_>, VersionFileError>>()?;
-    consistent_version(versions).map(|(version, _)| version)
+    let mut sources = files.iter().filter(|(writer, _)| writer.reads_version());
+    let Some((first_writer, first_contents)) = sources.next() else {
+        return Err(VersionFileError::Invalid(
+            "at least one version file that carries the version is required".into(),
+        ));
+    };
+    let expected = first_writer.read_version(first_contents)?;
+
+    for (writer, contents) in sources {
+        let actual = writer.read_version(contents)?;
+        if actual != expected {
+            return Err(VersionFileError::Invalid(format!(
+                "version files disagree: {} contains {expected}, but {} contains {actual}",
+                first_writer.path(),
+                writer.path()
+            )));
+        }
+    }
+
+    Ok(expected)
 }
 
 fn replace_string(
