@@ -24,6 +24,7 @@ pub fn evaluate_release_declaration(
 #[derive(Debug, Default)]
 pub struct ReleaseDeclarationEvaluator {
     store_url: Option<String>,
+    allow_shallow: bool,
 }
 
 impl ReleaseDeclarationEvaluator {
@@ -34,7 +35,16 @@ impl ReleaseDeclarationEvaluator {
     pub fn with_store_url(store_url: impl Into<String>) -> Self {
         Self {
             store_url: Some(store_url.into()),
+            ..Self::default()
         }
+    }
+
+    /// Evaluate in a shallow clone too, for commands that need no history, such as
+    /// `version describe --no-analyze`. Without it, Nix refuses a shallow repository.
+    #[must_use]
+    pub fn allow_shallow(mut self) -> Self {
+        self.allow_shallow = true;
+        self
     }
 
     pub fn evaluate(
@@ -66,6 +76,9 @@ impl ReleaseDeclarationEvaluator {
             .map_err(|()| EvaluationError::InvalidRepositoryPath(workdir.clone()))?;
         url.query_pairs_mut()
             .append_pair("rev", &commit_id.to_string());
+        if self.allow_shallow && repository.is_shallow() {
+            url.query_pairs_mut().append_pair("shallow", "1");
+        }
         let flake_reference = format!("git+{url}");
 
         evaluate_pinned_flake(&flake_reference, commit_id, self.store_url.as_deref()).map(

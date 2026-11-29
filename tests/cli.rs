@@ -1150,3 +1150,52 @@ fn version_describe_refuses_a_label_for_pep440() {
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).contains("--label applies only"));
 }
+
+/// A clone of `origin` with only its last commit, as CI systems often check out.
+fn shallow_clone(origin: &GitRepo) -> tempfile::TempDir {
+    let clone = tempfile::tempdir().expect("create shallow clone directory");
+    let output = std::process::Command::new("git")
+        .args(["clone", "--quiet", "--depth=1"])
+        .arg(format!("file://{}", origin.path().display()))
+        .arg(clone.path())
+        .output()
+        .expect("run Git");
+    assert!(output.status.success(), "{output:?}");
+    assert!(clone.path().join(".git/shallow").exists());
+    clone
+}
+
+#[test]
+fn version_describe_works_without_analysis_in_a_shallow_clone() {
+    let origin = release_repository();
+    origin.write("more", "changed\n");
+    origin.commit("🐛 Fix a bug");
+    let clone = shallow_clone(&origin);
+    let (seconds, sha) = (committer_seconds(&origin, "HEAD"), origin.head());
+
+    let output = presswerk_in(clone.path(), &["version", "describe", "--no-analyze"]);
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("0.0.1-dev.{seconds}.g{sha}\n")
+    );
+}
+
+#[test]
+fn version_describe_refuses_analysis_in_a_shallow_clone_with_a_hint() {
+    let origin = release_repository();
+    origin.write("more", "changed\n");
+    origin.commit("🐛 Fix a bug");
+    let clone = shallow_clone(&origin);
+
+    let output = presswerk_in(clone.path(), &["version", "describe"]);
+
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("shallow clone") && stderr.contains("--no-analyze"),
+        "{stderr}"
+    );
+}

@@ -6,7 +6,7 @@
 //! same revision always gives the same version.
 
 use crate::analysis::{Analyzer, Bump, CommitRange, next_version};
-use crate::evaluation::{EvaluatedReleaseDeclaration, evaluate_release_declaration};
+use crate::evaluation::{EvaluatedReleaseDeclaration, ReleaseDeclarationEvaluator};
 use crate::pep440;
 use anyhow::{Context, Result, bail};
 use git2::{Oid, Repository};
@@ -64,7 +64,13 @@ pub fn describe(
         .and_then(|object| object.peel_to_commit())
         .with_context(|| format!("could not resolve revision {revision:?} to a commit"))?
         .id();
-    let evaluated = evaluate_release_declaration(repository_path, &commit.to_string())?;
+    // Tell about the missing history before Nix fails on the shallow clone.
+    if options.analyze {
+        refuse_shallow(&repository)?;
+    }
+    let evaluated = ReleaseDeclarationEvaluator::new()
+        .allow_shallow()
+        .evaluate(repository_path, &commit.to_string())?;
     describe_evaluated(repository_path, &evaluated, options, analyzer)
 }
 
@@ -158,14 +164,9 @@ fn analyzed_base(
     evaluated: &EvaluatedReleaseDeclaration,
     analyzer: &dyn Analyzer,
 ) -> Result<(Version, Option<String>)> {
-    const HINT: &str = "--no-analyze takes the committed version plus one patch without history";
     let declaration = &evaluated.declaration;
     let target = evaluated.commit;
-    if repository.is_shallow() {
-        bail!(
-            "describing a version needs the full history and tags, but the repository is a shallow clone; fetch them with `git fetch --unshallow --tags`, or {HINT}"
-        );
-    }
+    refuse_shallow(repository)?;
     // The implicit 0.0.0 baseline is never released: every commit counts.
     let (range, since) = if declaration.version == Version::new(0, 0, 0) {
         (
@@ -249,6 +250,18 @@ pub fn pep440_spelling(version: &Version) -> Option<String> {
     let seconds: u64 = seconds.parse().ok().filter(|seconds| *seconds > 0)?;
     let base = Version::new(version.major, version.minor, version.patch);
     pep440(&base, seconds, sha).ok()
+}
+
+const HINT: &str = "--no-analyze takes the committed version plus one patch without history";
+
+/// Analysis needs the full history, which a shallow clone cuts off.
+fn refuse_shallow(repository: &Repository) -> Result<()> {
+    if repository.is_shallow() {
+        bail!(
+            "describing a version needs the full history and tags, but the repository is a shallow clone; fetch them with `git fetch --unshallow --tags`, or {HINT}"
+        );
+    }
+    Ok(())
 }
 
 fn semver(base: &Version, label: &str, seconds: u64, sha: &str) -> Result<String> {
