@@ -32,8 +32,8 @@ pub trait VersionFileWriter {
 }
 
 /// Whether `read`, read from a version file with `spelling`, is the version `expected`. A file
-/// spelled in PEP 440 carries `expected` when it carries the same PEP 440 spelling, so that
-/// `1.2.3rc1` carries both `1.2.3-rc.1` and `1.2.3-c.1`.
+/// spelled in PEP 440 carries `expected` when it carries its PEP 440 spelling, so it never
+/// carries a version without one.
 pub fn same_version(spelling: Spelling, read: &Version, expected: &Version) -> bool {
     match spelling {
         Spelling::Semver => read == expected,

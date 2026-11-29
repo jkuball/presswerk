@@ -544,7 +544,7 @@ fn writes_and_reads_the_pep440_spelling() {
 fn fails_for_versions_without_a_pep440_spelling() {
     let writer = pyproject();
     let contents = "[project]\nversion = \"1.2.3\"\n";
-    for version in ["1.3.0-dev.1", "1.3.0-rc.1.2", "1.3.0+build"] {
+    for version in ["1.3.0-dev.1", "1.3.0-c.1", "1.3.0-rc.1.2", "1.3.0+build"] {
         let error = writer
             .write_version(contents, &Version::parse(version).unwrap())
             .unwrap_err()
@@ -571,17 +571,30 @@ fn compares_pep440_files_by_their_spelling() {
     let pyproject = pyproject();
     let pyproject_contents = "[project]\nversion = \"1.2.3rc1\"\n";
 
-    for (semver, expected) in [("1.2.3-rc.1", "1.2.3-rc.1"), ("1.2.3-c.1", "1.2.3-c.1")] {
-        let manifest_contents = format!("[package]\nversion = \"{semver}\"\n");
-        assert_eq!(
-            check_consistent_versions(&[
-                (&pyproject as &dyn VersionFileWriter, pyproject_contents),
-                (&manifest as &dyn VersionFileWriter, &manifest_contents),
-            ])
-            .unwrap(),
-            Version::parse(expected).unwrap()
-        );
-    }
+    assert_eq!(
+        check_consistent_versions(&[
+            (&pyproject as &dyn VersionFileWriter, pyproject_contents),
+            (
+                &manifest as &dyn VersionFileWriter,
+                "[package]\nversion = \"1.2.3-rc.1\"\n"
+            ),
+        ])
+        .unwrap(),
+        Version::parse("1.2.3-rc.1").unwrap()
+    );
+    // Other SemVer spellings of a release candidate have no PEP 440 spelling.
+    assert!(
+        check_consistent_versions(&[
+            (
+                &manifest as &dyn VersionFileWriter,
+                "[package]\nversion = \"1.2.3-c.1\"\n"
+            ),
+            (&pyproject as &dyn VersionFileWriter, pyproject_contents),
+        ])
+        .unwrap_err()
+        .to_string()
+        .contains("version files disagree")
+    );
 
     let error = check_consistent_versions(&[
         (

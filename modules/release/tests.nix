@@ -436,15 +436,13 @@ in
       };
     };
 
-    "test SemVer files keep their spelling next to a file spelled in PEP 440" = {
-      expr = map
-        (cargo: (mkRelease {
-          sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = builtins.baseNameOf cargo;
-          versionFiles.toml.pyproject = pep440Pyproject pep440PyprojectFixture;
-        }).version)
-        [ rcCargoTomlFixture aliasCargoTomlFixture ];
-      expected = [ "1.2.3-rc.1" "1.2.3-c.1" ];
+    "test SemVer files agree with a file spelled in PEP 440" = {
+      expr = (mkRelease {
+        sourceRoot = fixtureRoot;
+        versionFiles.cargo.example.cargoToml = builtins.baseNameOf rcCargoTomlFixture;
+        versionFiles.toml.pyproject = pep440Pyproject pep440PyprojectFixture;
+      }).version;
+      expected = "1.2.3-rc.1";
     };
 
     "test files spelled in PEP 440 must carry the version" = {
@@ -454,8 +452,8 @@ in
           versionFiles.cargo.example.cargoToml = builtins.baseNameOf cargo;
           versionFiles.toml.pyproject = pep440Pyproject pep440PyprojectFixture;
         }))
-        [ cargoTomlFixture devCargoTomlFixture ];
-      expected = [ false false ];
+        [ cargoTomlFixture devCargoTomlFixture aliasCargoTomlFixture ];
+      expected = [ false false false ];
     };
 
     "test a file spelled in PEP 440 must hold the normalized spelling" = {
@@ -1102,10 +1100,11 @@ in
           { tag = "2026-lts"; }
           { tag = "v2-next"; aliases = [ "latest" "{major}-lts" ]; }
           { registry = "https://registry.example.org:8443/npm/"; }
+          # Without a tag, final versions are uploaded with latest.
+          { remove = [ "tag" ]; aliases = [ ]; }
           # Every option without a default is required.
           { remove = [ "registry" ]; }
           { remove = [ "access" ]; }
-          { remove = [ "tag" ]; }
           { access = "private"; }
           { name = "scope/pi-extension"; }
           { registry = "registry.npmjs.org"; }
@@ -1135,9 +1134,10 @@ in
           { aliases = [ "{version}" ]; }
           # The tag is never moved, so it is no alias.
           { aliases = [ "presswerk" ]; }
+          { remove = [ "tag" ]; }
           { aliases = [ "latest" "latest" ]; }
         ];
-      expected = [ true true true true true true true true true true ] ++ builtins.genList (_: false) 29;
+      expected = builtins.genList (_: true) 11 ++ builtins.genList (_: false) 29;
     };
 
     "test npm dist-tag assertions link the npm rule" = {
@@ -1147,12 +1147,23 @@ in
           { tag = "v1"; }
           { aliases = [ "release-{major}" "{major}.{minor}" ]; }
           { aliases = [ "presswerk" ]; }
+          { tag = null; }
         ];
       expected = [
         "publishers.npm.default.tag \"v1\" looks like a version or range, which npm refuses as a dist-tag (https://docs.npmjs.com/cli/commands/npm-dist-tag#caveats)"
         "publishers.npm.default.aliases render to [\"1.2\"] for version 1.2.3, which look like a version or range, which npm refuses as a dist-tag (https://docs.npmjs.com/cli/commands/npm-dist-tag#caveats)"
         "publishers.npm.default.aliases must not contain the tag \"presswerk\": the tag is set with the upload and never moved"
+        "publishers.npm.default.aliases must not contain the tag \"latest\" that final versions are uploaded with when tag is unset: the tag is set with the upload and never moved"
       ];
+    };
+
+    "test an unset npm tag stays out of the declaration" = {
+      expr = (mkRelease {
+        sourceRoot = fixtureRoot;
+        versionFiles.cargo.example.cargoToml = cargoToml;
+        publishers.npm.default = npmPublisher // { tag = null; aliases = [ ]; };
+      }).publishers.npm.default ? tag;
+      expected = false;
     };
 
     "test npm publishers of one package claim its versions and aliases" = {
