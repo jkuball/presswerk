@@ -54,6 +54,14 @@ impl ReleaseDeclarationEvaluator {
         self
     }
 
+    /// Reads the declaration as `purity` says, such as [`Purity::Inspect`] for commands that
+    /// never publish.
+    #[must_use]
+    pub fn with_purity(mut self, purity: Purity) -> Self {
+        self.purity = purity;
+        self
+    }
+
     /// Evaluate in a shallow clone too, for commands that need no history, such as
     /// `version describe --no-analyze`. Without it, Nix refuses a shallow repository.
     #[must_use]

@@ -1364,3 +1364,26 @@ fn version_describe_refuses_analysis_in_a_shallow_clone_with_a_hint() {
         "{stderr}"
     );
 }
+
+#[test]
+fn version_describe_reads_an_impure_declaration() {
+    let repository = impure_repository(true);
+    let output = presswerk_in(
+        repository.path(),
+        &[
+            "version",
+            "describe",
+            "--no-analyze",
+            "--label",
+            "main",
+            "HEAD",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let version = String::from_utf8_lossy(&output.stdout);
+    assert!(version.starts_with("0.0.1-main."), "{version}");
+}

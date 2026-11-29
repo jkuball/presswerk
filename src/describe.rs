@@ -6,6 +6,7 @@
 //! same revision always gives the same version.
 
 use crate::analysis::{Analyzer, Bump, CommitRange, next_version};
+use crate::declaration::Purity;
 use crate::evaluation::{EvaluatedReleaseDeclaration, ReleaseDeclarationEvaluator};
 use crate::pep440;
 use anyhow::{Context, Result, bail};
@@ -68,8 +69,10 @@ pub fn describe(
     if options.analyze {
         refuse_shallow(&repository)?;
     }
+    // A repository that only publishes with `publish --impure` describes its commits, too.
     let evaluated = ReleaseDeclarationEvaluator::new()
         .allow_shallow()
+        .with_purity(Purity::Inspect)
         .evaluate(repository_path, &commit.to_string())?;
     describe_evaluated(repository_path, &evaluated, options, analyzer)
 }

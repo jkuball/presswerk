@@ -53,7 +53,14 @@ pub enum Purity {
     Impure {
         variables: BTreeMap<String, String>,
     },
+    /// Reads any declaration, an impure-only one too, for commands that never publish, such as
+    /// `version describe`. Every `{var.<key>}` placeholder stands for a neutral sample value, so
+    /// the publishers still validate.
+    Inspect,
 }
+
+/// What a placeholder stands for under [`Purity::Inspect`].
+const INSPECTED_VARIABLE: &str = "0";
 
 /// The placeholder prefix of a variable, as in `{var.pr}`.
 const VARIABLE_PREFIX: &str = "{var.";
@@ -594,6 +601,15 @@ fn substitute_variables(publishers: &mut Value, purity: &Purity) -> Result<(), D
     let variables = match purity {
         Purity::Pure => &empty,
         Purity::Impure { variables } => variables,
+        Purity::Inspect => {
+            return substitute_in(
+                publishers,
+                "publishers",
+                &empty,
+                purity,
+                &mut HashSet::new(),
+            );
+        }
     };
     let mut used = HashSet::new();
     substitute_in(publishers, "publishers", variables, purity, &mut used)?;
@@ -628,9 +644,14 @@ fn substitute_in<'a>(
                     )));
                 };
                 let key = &after[..end];
+                if *purity == Purity::Inspect {
+                    rendered.push_str(INSPECTED_VARIABLE);
+                    rest = &after[end + 1..];
+                    continue;
+                }
                 let Some((key, value)) = variables.get_key_value(key) else {
                     return Err(DeclarationError::Invalid(match purity {
-                        Purity::Pure => format!(
+                        Purity::Pure | Purity::Inspect => format!(
                             "{path} uses the placeholder {{var.{key}}}, which only `presswerk publish --impure --var {key}=<value>` fills"
                         ),
                         Purity::Impure { .. } => format!(
@@ -857,6 +878,15 @@ mod tests {
                 .unwrap()
                 .contains_key("impure")
         );
+    }
+
+    #[test]
+    fn inspection_reads_every_declaration_without_values() {
+        let json = with_image(json!({ "tags": [], "aliases": ["pr{var.pr}"] }), true);
+        let declaration = ReleaseDeclaration::from_json_with(&json, &Purity::Inspect).unwrap();
+        assert!(declaration.impure);
+        let image = declaration.publishers.get("oci-image", "image").unwrap();
+        assert_eq!(image["aliases"], json!(["pr0"]));
     }
 
     #[test]
