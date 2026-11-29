@@ -309,9 +309,21 @@ pub fn resolve_version(
             Some(_) => {}
         }
     }
+    // A PEP 440 version names a SemVer version only where it reads back without loss, such as
+    // `1.4.0rc1` for `1.4.0-rc.1`; `1.4.0.dev…` of `version describe` does not.
+    if source.is_none() {
+        source = artifacts
+            .iter()
+            .find_map(|artifact| match &artifact.version {
+                EmbeddedVersion::Pep440(text) => pep440::from_pep440(text)
+                    .ok()
+                    .map(|version| (version, artifact.path.display().to_string())),
+                EmbeddedVersion::SemVer(_) => None,
+            });
+    }
     let Some((version, from)) = source else {
         return Err(PublicationError::new(
-            "--version is required: no --artifact carries a SemVer version",
+            "--version is required: no --artifact carries a version that names one SemVer version, as a PEP 440 version such as 1.4.0.dev… does not",
         ));
     };
     for artifact in artifacts {
@@ -392,8 +404,13 @@ mod tests {
             error.starts_with("lib.whl carries version 1.3.0rc2"),
             "{error}"
         );
-        // PEP 440 alone cannot name the SemVer version.
-        let error = resolve_version(None, &[pep440("lib.whl", "1.3.0rc1")])
+        // A PEP 440 version that reads back without loss names the SemVer version.
+        assert_eq!(
+            resolve_version(None, &[pep440("lib.whl", "1.3.0rc1")]).unwrap(),
+            version
+        );
+        // One of `version describe` does not, so --version is required.
+        let error = resolve_version(None, &[pep440("lib.whl", "1.2.4.dev1795962612001194684")])
             .unwrap_err()
             .to_string();
         assert!(error.starts_with("--version is required"), "{error}");

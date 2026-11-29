@@ -633,6 +633,11 @@ fn substitute_in<'a>(
             if !text.contains(VARIABLE_PREFIX) {
                 return Ok(());
             }
+            if !takes_variables(path) {
+                return Err(DeclarationError::Invalid(format!(
+                    "{path} uses a {{var.<key>}} placeholder, which only OCI image tags and aliases, npm tag and aliases, and claims take"
+                )));
+            }
             let mut rendered = String::with_capacity(text.len());
             let mut rest = text.as_str();
             while let Some(start) = rest.find(VARIABLE_PREFIX) {
@@ -674,6 +679,19 @@ fn substitute_in<'a>(
         Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
     Ok(())
+}
+
+/// Whether the publisher field at `path`, such as `publishers.oci-image.app.aliases[0]`, may hold
+/// a `{var.<key>}` placeholder: only names that move with a build, never a registry, a
+/// credential, or a path.
+fn takes_variables(path: &str) -> bool {
+    static FIELDS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"^publishers\.(?:(?:oci-image|oci)\.[^.]+\.(?:tags|aliases)\[\d+\]|npm\.[^.]+\.(?:tag|aliases\[\d+\])|[^.]+\.[^.]+\.claims\[\d+\]\.key)$",
+        )
+        .expect("the field pattern is valid")
+    });
+    FIELDS.is_match(path)
 }
 
 pub(crate) fn strip_variation_selectors(value: &str) -> String {
@@ -872,6 +890,38 @@ mod tests {
                 .as_object()
                 .unwrap()
                 .contains_key("impure")
+        );
+    }
+
+    #[test]
+    fn only_names_that_move_with_a_build_take_variables() {
+        for path in [
+            "publishers.oci-image.app.tags[0]",
+            "publishers.oci-image.app.aliases[1]",
+            "publishers.npm.lib.tag",
+            "publishers.npm.lib.aliases[0]",
+            "publishers.cargo.lib.claims[0].key",
+        ] {
+            assert!(takes_variables(path), "{path}");
+        }
+        for path in [
+            "publishers.oci-image.app.repository",
+            "publishers.oci-image.app.platforms.linux/amd64",
+            "publishers.oci-image.app.password.env",
+            "publishers.npm.lib.registry",
+            "publishers.npm.lib.package",
+            "publishers.cargo.lib.claims[0].destination",
+            "publishers.github-release.default.body",
+        ] {
+            assert!(!takes_variables(path), "{path}");
+        }
+        let json = with_image(json!({ "repository": "ghcr.io/owner/{var.pr}" }), false);
+        let error = ReleaseDeclaration::from_json_with(&json, &impure(&[("pr", "1")]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("uses a {var.<key>} placeholder, which only OCI image tags"),
+            "{error}"
         );
     }
 

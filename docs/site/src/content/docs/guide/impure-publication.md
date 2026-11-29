@@ -81,21 +81,26 @@ can never produce a release by mistake.
 
 These options are only valid with `--impure`:
 
-- `--version <version>`: the version to publish. It is required when no artifact carries a version,
-  such as for a profile with only OCI images, and must match the artifacts otherwise. A version
-  that `presswerk version describe` derives from the commit and its history fits: the same
-  revision always gives the same version, and later commits sort higher.
-- `--var <key>=<value>`: fills the placeholder `{var.<key>}` in the tags, aliases, and other
-  templated names of the profile's publishers, such as `pr{var.pr}`. Every placeholder needs a
-  value and every value a placeholder; the publisher checks the result as usual, such as an OCI tag
-  for its allowed characters.
+- `--version <version>`: the version to publish. Without it, the version comes from the files of
+  `--artifact` alone, never from the store paths of the flake. A Python file names a version only
+  if its PEP 440 version reads back without loss, such as `1.4.0rc1`; the `1.4.0.dev…` form of
+  `version describe` does not. So `--version` is required for a profile with only OCI images or
+  only such Python files, and must match the artifacts otherwise. A version that
+  `presswerk version describe` derives from the commit and its history fits: the same revision
+  always gives the same version, and later commits sort higher.
+- `--var <key>=<value>`: fills the placeholder `{var.<key>}`, such as `pr{var.pr}`. Placeholders
+  work only in the names that move with a build: OCI image `tags` and `aliases`, npm `tag` and
+  `aliases`, and claims. Anywhere else, such as a repository, a registry, a credential, or a path,
+  a placeholder fails the run. Every placeholder needs a value and every value a placeholder; the
+  publisher checks the result as usual, such as an OCI tag for its allowed characters.
 - `--artifact <publisher>=<path>`: replaces the store paths of one publisher with a file produced
   elsewhere, such as by a packaging job earlier in CI. A Python publisher takes several. Presswerk
   reads only the version embedded in each archive: `METADATA` of a wheel, `PKG-INFO` of an sdist,
   `package.json` of an npm tarball, `Cargo.toml` of a crate, and `Chart.yaml` of a Helm chart. All
   of them must carry the same version, compared in PEP 440 for Python, and `--version`, if given,
   too. An OCI image publisher with one platform takes the image archive; its version annotation
-  comes from the run. Presswerk adds a read-only copy of the files to the Nix store, so they are
+  comes from the run. The publisher checks the files as it checks its store paths, such as the
+  package name of an npm tarball. Presswerk adds a read-only copy of the files to the Nix store, so they are
   named by their contents: a retry with the same files from another workspace changes nothing,
   other bytes under the same version fail, and a file is never run as a program.
 
@@ -129,7 +134,9 @@ that finishes after a newer one moves it back.
 ## Documentation of a pull request
 
 A profile can publish something the release does not publish at all, such as a container image of
-the documentation site that a preview server pulls by its alias:
+the documentation site that a preview server pulls by its alias. The destination itself cannot
+depend on the pull request: a placeholder in a repository fails, and there is no publisher for a
+static site yet.
 
 ```nix title="flake.nix"
 presswerk.docs = presswerk.lib.mkRelease {
