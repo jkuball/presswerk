@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- ✨ Version files now take `spelling = "pep440"`, which writes and reads versions such as
+  `1.4.0rc1` for Python packaging.
+
 ## [0.23.2] - 2026-11-25
 
 - 📝 Every release in the changelog starts with hand-written highlights and folds its commits

@@ -63,6 +63,38 @@ pub fn same_version(pep440: &str, version: &Version) -> bool {
     }
 }
 
+/// The SemVer version that a version file spelled in PEP 440 carries.
+///
+/// The file must hold the normalized spelling that [`to_pep440`] writes: a release of exactly
+/// three numbers, optionally followed by `aN`, `bN`, or `rcN`, which read back as `alpha.N`,
+/// `beta.N`, and `rc.N`. Anything else, such as an epoch, a post or dev release, or a spelling
+/// that PEP 440 normalizes, is an error.
+pub fn from_pep440(version: &str) -> Result<Version, Pep440Error> {
+    let parsed = parse(version)?;
+    let unreadable = || Pep440Error::Unreadable(version.to_owned());
+    if parsed.to_string() != version
+        || parsed.epoch() != 0
+        || parsed.post().is_some()
+        || parsed.dev().is_some()
+    {
+        return Err(unreadable());
+    }
+    let &[major, minor, patch] = &*parsed.release() else {
+        return Err(unreadable());
+    };
+    let mut semver = Version::new(major, minor, patch);
+    if let Some(pre) = parsed.pre() {
+        let identifier = match pre.kind {
+            uv_pep440::PrereleaseKind::Alpha => "alpha",
+            uv_pep440::PrereleaseKind::Beta => "beta",
+            uv_pep440::PrereleaseKind::Rc => "rc",
+        };
+        semver.pre =
+            Prerelease::new(&format!("{identifier}.{}", pre.number)).map_err(|_| unreadable())?;
+    }
+    Ok(semver)
+}
+
 fn parse(version: &str) -> Result<uv_pep440::Version, Pep440Error> {
     let parsed = uv_pep440::Version::from_str(version).map_err(|source| Pep440Error::Invalid {
         version: version.to_owned(),
@@ -84,6 +116,8 @@ pub enum Pep440Error {
     Invalid { version: String, message: String },
     /// A PEP 440 local version.
     Local(String),
+    /// A valid PEP 440 version that is not the normalized spelling of a SemVer version.
+    Unreadable(String),
 }
 
 impl fmt::Display for Pep440Error {
@@ -105,6 +139,11 @@ impl fmt::Display for Pep440Error {
             Self::Local(version) => write!(
                 formatter,
                 "{version:?} is a PEP 440 local version, which package indexes refuse"
+            ),
+            Self::Unreadable(version) => write!(
+                formatter,
+                "PEP 440 version {version:?} does not read as a SemVer version; expected the \
+                 normalized form of X.Y.Z, X.Y.ZaN, X.Y.ZbN, or X.Y.ZrcN"
             ),
         }
     }
@@ -177,6 +216,29 @@ mod tests {
             Err(Pep440Error::Local(_))
         ));
         assert!(matches!(normalize("one"), Err(Pep440Error::Invalid { .. })));
+    }
+
+    #[test]
+    fn from_pep440_reads_the_written_spelling() {
+        for (pep440, expected) in [
+            ("1.2.3", "1.2.3"),
+            ("1.2.3a1", "1.2.3-alpha.1"),
+            ("1.2.3b0", "1.2.3-beta.0"),
+            ("1.2.3rc12", "1.2.3-rc.12"),
+        ] {
+            assert_eq!(from_pep440(pep440).unwrap(), semver(expected), "{pep440}");
+        }
+        for (pep440, error) in [
+            ("1.2.3-rc.1", Pep440Error::Unreadable("1.2.3-rc.1".into())),
+            ("1.2", Pep440Error::Unreadable("1.2".into())),
+            ("1.2.3.4", Pep440Error::Unreadable("1.2.3.4".into())),
+            ("1!1.2.3", Pep440Error::Unreadable("1!1.2.3".into())),
+            ("1.2.3.post1", Pep440Error::Unreadable("1.2.3.post1".into())),
+            ("1.2.3.dev1", Pep440Error::Unreadable("1.2.3.dev1".into())),
+            ("1.2.3+local", Pep440Error::Local("1.2.3+local".into())),
+        ] {
+            assert_eq!(from_pep440(pep440), Err(error), "{pep440}");
+        }
     }
 
     #[test]
