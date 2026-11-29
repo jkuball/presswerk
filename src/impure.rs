@@ -296,7 +296,7 @@ pub fn resolve_version(
     };
     for artifact in artifacts {
         if let EmbeddedVersion::Pep440(text) = &artifact.version
-            && !pep440::same_version(text, &version)
+            && !same_pep440_version(text, &version)
         {
             return Err(PublicationError::new(format!(
                 "{} carries version {text}, which is not {version} from {from} in PEP 440",
@@ -310,6 +310,47 @@ pub fn resolve_version(
         )));
     }
     Ok(version)
+}
+
+/// Whether the PEP 440 version `pep440` is `version`: by the built-in spelling of releases and
+/// known pre-releases, or by the spelling of a version that `presswerk version describe` derives
+/// from a commit.
+fn same_pep440_version(pep440: &str, version: &Version) -> bool {
+    pep440::same_version(pep440, version)
+        || describe_pep440(version).is_some_and(|spelled| {
+            matches!(
+                (pep440::normalize(pep440), pep440::normalize(&spelled)),
+                (Ok(left), Ok(right)) if left == right
+            )
+        })
+}
+
+/// The PEP 440 spelling of a version in the form of `presswerk version describe`,
+/// `<base>-<label>.<seconds>.g<sha>`: `<base>.dev<N>`, where `N` is the commit seconds × 10⁹ plus
+/// the first seven hex digits of the SHA. `None` for any other version.
+fn describe_pep440(version: &Version) -> Option<String> {
+    if !version.build.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = version.pre.as_str().split('.').collect();
+    let [label, seconds, sha] = parts.as_slice() else {
+        return None;
+    };
+    let sha = sha.strip_prefix('g')?;
+    if label.is_empty()
+        || !seconds.bytes().all(|byte| byte.is_ascii_digit())
+        || !matches!(sha.len(), 40 | 64)
+        || !sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    let seconds: u128 = seconds.parse().ok()?;
+    let prefix = u128::from_str_radix(&sha[..7], 16).ok()?;
+    let dev = seconds.checked_mul(1_000_000_000)?.checked_add(prefix)?;
+    Some(format!(
+        "{}.{}.{}.dev{dev}",
+        version.major, version.minor, version.patch
+    ))
 }
 
 #[cfg(test)]
@@ -377,6 +418,36 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.starts_with("--version is required"), "{error}");
+    }
+
+    #[test]
+    fn python_versions_of_a_described_commit_match_by_seconds_and_sha() {
+        let sha = "0123abc".to_owned() + &"0".repeat(33);
+        let version = Version::parse(&format!("1.2.4-pr123.1795962612.g{sha}")).unwrap();
+        // 0x0123abc = 1194684.
+        assert_eq!(
+            describe_pep440(&version).as_deref(),
+            Some("1.2.4.dev1795962612001194684")
+        );
+        resolve_version(
+            Some(&version),
+            &[pep440("lib.whl", "1.2.4.dev1795962612001194684")],
+        )
+        .unwrap();
+        let error = resolve_version(
+            Some(&version),
+            &[pep440("lib.whl", "1.2.4.dev1795962612001194685")],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("which is not"), "{error}");
+        for other in ["1.2.4-pr123.1", "1.2.4-pr.x.gabc", "1.2.4-rc.1"] {
+            assert_eq!(
+                describe_pep440(&Version::parse(other).unwrap()),
+                None,
+                "{other}"
+            );
+        }
     }
 
     #[test]
