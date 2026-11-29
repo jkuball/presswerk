@@ -562,7 +562,7 @@ fn fails_for_versions_without_a_pep440_spelling() {
 }
 
 #[test]
-fn compares_pep440_files_by_their_spelling() {
+fn compares_pep440_files_by_their_decoded_version() {
     let manifest = TomlVersionFile {
         path: "Cargo.toml".into(),
         toml: "package.version".into(),
@@ -607,6 +607,6 @@ fn compares_pep440_files_by_their_spelling() {
     .to_string();
     assert_eq!(
         error,
-        "version files disagree: Cargo.toml contains 1.2.3-rc.2, but pyproject.toml contains 1.2.3rc1"
+        "version files disagree: Cargo.toml contains 1.2.3-rc.2, but pyproject.toml contains 1.2.3-rc.1"
     );
 }
