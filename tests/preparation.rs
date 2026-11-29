@@ -35,6 +35,7 @@ fn declaration(version: &str) -> ReleaseDeclaration {
         version_files: vec![VersionFile::Toml(TomlVersionFile {
             path: "Cargo.toml".into(),
             toml: "package.version".into(),
+            spelling: Default::default(),
         })],
         tag: Tag {
             format: "v{version}".into(),
@@ -628,6 +629,7 @@ fn prepare_writes_several_keys_of_one_file() {
             .push(VersionFile::Json(JsonVersionFile {
                 path: "package-lock.json".into(),
                 json: key.into(),
+                spelling: Default::default(),
             }));
     }
 
@@ -1008,6 +1010,7 @@ fn prepares_a_cargo_workspace_release() {
         VersionFile::Toml(TomlVersionFile {
             path: "Cargo.toml".into(),
             toml: "workspace.package.version".into(),
+            spelling: Default::default(),
         }),
         VersionFile::CargoWorkspace(CargoWorkspaceVersionFile {
             path: "Cargo.lock".into(),
@@ -1060,6 +1063,7 @@ fn prepares_a_cargo_workspace_and_an_own_version_member_in_one_lock_file() {
         VersionFile::Toml(TomlVersionFile {
             path: "Cargo.toml".into(),
             toml: "workspace.package.version".into(),
+            spelling: Default::default(),
         }),
         VersionFile::CargoWorkspace(CargoWorkspaceVersionFile {
             path: "Cargo.lock".into(),
@@ -1068,6 +1072,7 @@ fn prepares_a_cargo_workspace_and_an_own_version_member_in_one_lock_file() {
         VersionFile::Toml(TomlVersionFile {
             path: "b/Cargo.toml".into(),
             toml: "package.version".into(),
+            spelling: Default::default(),
         }),
         VersionFile::CargoLock(CargoLockVersionFile {
             path: "Cargo.lock".into(),

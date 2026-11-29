@@ -99,6 +99,12 @@ registries that have no dist-tag API, but the upload then always sets `latest`: 
 version, such as a maintenance release or a republish, moves `latest` back to it on its first
 upload.
 
+A pre-release is uploaded with its first pre-release identifier as the dist-tag instead of `tag`:
+`1.4.0-rc.1` with `rc`, `1.4.0-beta.2` with `beta`, and `1.4.0-alpha.1` with `alpha`. So a
+pre-release never takes `latest`, even with `tag = "latest";`, and `npm install` keeps installing
+the last final version. A pre-release whose first identifier is `latest`, one of the aliases, or a
+tag npm refuses, such as `1.4.0-1`, fails. A pre-release moves no alias.
+
 npm refuses dist-tags that read as a version or a range, such as `1.2`, `v1`, or `||`, as the
 [npm documentation](https://docs.npmjs.com/cli/commands/npm-dist-tag#caveats) explains. Tags
 such as `2026-lts` or `v2-next` are fine. Module evaluation rejects such a `tag`, an alias that

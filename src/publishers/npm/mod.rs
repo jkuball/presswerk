@@ -875,10 +875,40 @@ impl Publisher for Npm {
     }
 }
 
+/// The dist-tag that `version` is uploaded with: `tag` for a final version, and the first
+/// pre-release identifier for a pre-release, such as `rc` for `1.4.0-rc.1`, so that a pre-release
+/// never takes `latest` or the tag of the final versions. An identifier that npm would refuse, or
+/// that is `latest` or one of the aliases, fails.
+pub fn upload_tag(declaration: &NpmDeclaration, version: &Version) -> Result<String, String> {
+    if version.pre.is_empty() {
+        return Ok(declaration.tag.clone());
+    }
+    let identifier = version.pre.as_str().split('.').next().unwrap_or_default();
+    if identifier == "latest" {
+        return Err(format!(
+            "npm cannot upload pre-release {version} with the dist-tag \"latest\", its first pre-release identifier; latest only follows final versions"
+        ));
+    }
+    if looks_like_version(identifier) {
+        return Err(format!(
+            "npm cannot upload pre-release {version}: {}",
+            version_like_error("dist-tag", identifier)
+        ));
+    }
+    let aliases = render_aliases(&declaration.tag, &declaration.aliases, version)?;
+    if aliases.iter().any(|alias| alias == identifier) {
+        return Err(format!(
+            "npm cannot upload pre-release {version} with the dist-tag {identifier:?}, its first pre-release identifier, because it is also an alias"
+        ));
+    }
+    Ok(identifier.to_owned())
+}
+
 /// What a release of `version` writes: the version, the dist-tag it is uploaded with, and the
 /// aliases.
 fn describe(declaration: &NpmDeclaration, version: &Version) -> Result<Description, String> {
     let aliases = render_aliases(&declaration.tag, &declaration.aliases, version)?;
+    let tag = upload_tag(declaration, version)?;
     Ok(Description {
         target: format!(
             "{}/{}",
@@ -890,7 +920,7 @@ fn describe(declaration: &NpmDeclaration, version: &Version) -> Result<Descripti
                 "version".to_owned(),
                 format!("{}@{version}", declaration.name),
             ),
-            ("tag".to_owned(), declaration.tag.clone()),
+            ("tag".to_owned(), tag),
         ]
         .into_iter()
         .chain(aliases.into_iter().map(|alias| ("alias".to_owned(), alias)))
@@ -1114,8 +1144,8 @@ impl NpmPublisher {
             VersionState::Missing => {}
         }
         let declaration = &self.declaration;
-        let document =
-            local.publish_document(&declaration.registry, &declaration.tag, declaration.access);
+        let tag = upload_tag(declaration, &release.version).map_err(PublicationError::new)?;
+        let document = local.publish_document(&declaration.registry, &tag, declaration.access);
         if let Err(error) = self.registry.publish(&declaration.name, &document) {
             match self.inspect(release, local).map(|again| again.version) {
                 Ok(VersionState::Matching) => {}

@@ -205,6 +205,8 @@ impl VersionFile {
 pub struct TomlVersionFile {
     pub path: String,
     pub toml: String,
+    #[serde(default, skip_serializing_if = "Spelling::is_semver")]
+    pub spelling: Spelling,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,6 +214,8 @@ pub struct TomlVersionFile {
 pub struct JsonVersionFile {
     pub path: String,
     pub json: String,
+    #[serde(default, skip_serializing_if = "Spelling::is_semver")]
+    pub spelling: Spelling,
 }
 
 /// The segments of a TOML dotted key, which also selects JSON keys. The flake parses keys as TOML,
@@ -228,6 +232,25 @@ pub fn key_segments(key: &str) -> Result<Vec<String>, String> {
 pub struct PlainVersionFile {
     pub path: String,
     pub plain: PlainOptions,
+    #[serde(default, skip_serializing_if = "Spelling::is_semver")]
+    pub spelling: Spelling,
+}
+
+/// How a version file spells the version.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Spelling {
+    /// The SemVer version as it is, such as `1.2.3-rc.1`.
+    #[default]
+    Semver,
+    /// The PEP 440 spelling of [`crate::pep440::to_pep440`], such as `1.2.3rc1`.
+    Pep440,
+}
+
+impl Spelling {
+    pub fn is_semver(&self) -> bool {
+        *self == Self::Semver
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,6 +263,8 @@ pub struct PlainOptions {}
 pub struct RegexVersionFile {
     pub path: String,
     pub regex: String,
+    #[serde(default, skip_serializing_if = "Spelling::is_semver")]
+    pub spelling: Spelling,
 }
 
 impl RegexVersionFile {
@@ -1090,6 +1115,43 @@ mod tests {
                 .to_string()
                 .contains("TOML key selector \"\" is not a TOML dotted key")
         );
+    }
+
+    #[test]
+    fn decodes_the_spelling_of_version_files() {
+        let decoded = ReleaseDeclaration::from_json(&declaration(|_| {})).unwrap();
+        assert!(matches!(
+            &decoded.version_files[0],
+            VersionFile::Toml(TomlVersionFile {
+                spelling: Spelling::Semver,
+                ..
+            })
+        ));
+        assert!(
+            serde_json::to_value(&decoded.version_files[0])
+                .unwrap()
+                .get("spelling")
+                .is_none()
+        );
+
+        let pep440 = declaration(|value| {
+            value["versionFiles"][0] = json!({
+                "path": "pyproject.toml",
+                "toml": "project.version",
+                "spelling": "pep440",
+            });
+        });
+        let decoded = ReleaseDeclaration::from_json(&pep440).unwrap();
+        assert!(matches!(
+            &decoded.version_files[0],
+            VersionFile::Toml(TomlVersionFile {
+                spelling: Spelling::Pep440,
+                ..
+            })
+        ));
+
+        let unknown = declaration(|value| value["versionFiles"][0]["spelling"] = json!("calver"));
+        assert!(ReleaseDeclaration::from_json(&unknown).is_err());
     }
 
     #[test]

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- ✨ Version files now take `spelling = "pep440"`, which writes and reads versions such as
+  `1.4.0rc1` for Python packaging.
+- ✨ Python publishers now publish `alpha`, `beta`, and `rc` pre-releases in their PEP 440
+  spelling, such as `1.4.0rc1`, and fail for any other pre-release.
+- ✨ npm publishers now upload a pre-release with its first pre-release identifier as the
+  dist-tag, such as `rc`, and never with `latest`.
 - ✨ `publish --impure` publishes a pre-release that is no release, such as the build of a pull
   request, without a tag, from the profile that `--profile` names, with `--artifact`, `--var`, and
   `--version`.

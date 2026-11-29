@@ -63,7 +63,7 @@
           tag = mkOption {
             type = types.nonEmptyStr;
             example = "presswerk";
-            description = "The dist-tag sent with the upload of each version, as every npm publish sends one. It is never moved afterwards: a rerun for a version that already exists does not touch it. A dedicated tag such as `presswerk`, with `latest` among the `aliases`, keeps `latest` moving forward only.";
+            description = "The dist-tag sent with the upload of each final version, as every npm publish sends one; a pre-release is uploaded with its first pre-release identifier instead, such as `rc` for `1.4.0-rc.1`, and never with `latest`. It is never moved afterwards: a rerun for a version that already exists does not touch it. A dedicated tag such as `presswerk`, with `latest` among the `aliases`, keeps `latest` moving forward only.";
           };
 
           aliases = mkOption {
