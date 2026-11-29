@@ -1087,3 +1087,168 @@ fn prepare_refuses_a_pending_base_before_computing_the_next_release() {
         "{stderr}"
     );
 }
+
+/// A flake with a release declaration as `presswerk.default` and an impure-only profile
+/// `presswerk.<profile>` that moves the alias `latest` of an OCI image and nothing else.
+fn impure_repository(default_impure: bool) -> GitRepo {
+    let repository = GitRepo::new();
+    repository.write(
+        "flake.nix",
+        format!(
+            r#"{{
+  outputs = {{ self }}:
+    let
+      base = {{
+        schemaVersion = 0;
+        version = "0.0.0";
+        stable = false;
+        versionFiles = [];
+        tag.format = "v{{version}}";
+        analyzer = {{
+          convention = "gitmoji";
+          gitmoji.catalog = {{}};
+        }};
+        changelog.path = "CHANGELOG.md";
+      }};
+    in
+    {{
+      presswerk.default = base // {{
+        publishers."github-release".default = {{
+          apiUrl = "https://api.github.com";
+          repository = "owner/project";
+          token.env = "GITHUB_TOKEN";
+        }};
+      }} // (if {default_impure} then {{ impure = true; }} else {{ }});
+      presswerk.main = base // {{
+        impure = true;
+        publishers."oci-image".image = {{
+          repository = "ghcr.io/owner/project";
+          platforms."linux/amd64" = "/nix/store/00000000000000000000000000000000-image.tar.gz";
+          tags = [];
+          aliases = [ "latest" "{{var.channel}}" ];
+          username.env = "REGISTRY_USERNAME";
+          password.env = "REGISTRY_TOKEN";
+        }};
+      }};
+    }};
+}}
+"#
+        ),
+    );
+    repository.write("flake.lock", LOCK_FILE);
+    repository.commit("🎉 Begin project");
+    repository
+}
+
+fn failure(output: &Output) -> String {
+    assert!(
+        !output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn an_impure_declaration_never_produces_a_release() {
+    let repository = impure_repository(true);
+    for command in [&["plan"][..], &["prepare"], &["publish"]] {
+        let stderr = failure(&presswerk_in(repository.path(), command));
+        assert!(
+            stderr.contains("the declaration sets impure = true, so it can never produce a release; only `presswerk publish --impure` may use it"),
+            "{command:?}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn impure_options_need_impure() {
+    for option in [
+        &["-p", "main"][..],
+        &["--var", "channel=edge"],
+        &["--version", "1.0.0-pr.1"],
+        &["--artifact", "npm.lib=lib.tgz"],
+    ] {
+        let mut arguments = vec!["publish"];
+        arguments.extend(option);
+        let stderr = failure(&presswerk(&arguments));
+        assert!(stderr.contains("--impure"), "{option:?}: {stderr}");
+    }
+}
+
+#[test]
+fn publish_impure_checks_everything_before_writing_anything() {
+    let repository = impure_repository(false);
+    let publish = |arguments: &[&str]| {
+        let mut all = vec!["publish", "--impure"];
+        all.extend(arguments);
+        failure(&presswerk_in(repository.path(), &all))
+    };
+
+    // The GitHub Release of the default profile needs a tag.
+    let stderr = publish(&["--version", "0.1.0-pr.1"]);
+    assert!(
+        stderr.contains("publishers.github-release.default: a GitHub Release needs a Git tag"),
+        "{stderr}"
+    );
+    // The version of an impure publication is always a pre-release, and given when no artifact
+    // carries one.
+    let stderr = publish(&["--version", "0.1.0"]);
+    assert!(stderr.contains("must be a pre-release"), "{stderr}");
+    let stderr = publish(&["-p", "main", "--var", "channel=edge"]);
+    assert!(stderr.contains("--version is required"), "{stderr}");
+    // Every placeholder needs a value, and every value a placeholder.
+    let stderr = publish(&["-p", "main", "--version", "0.1.0-main.1"]);
+    assert!(
+        stderr
+            .contains("uses the placeholder {var.channel}, but no --var channel=<value> is given"),
+        "{stderr}"
+    );
+    let stderr = publish(&[
+        "-p",
+        "main",
+        "--version",
+        "0.1.0-main.1",
+        "--var",
+        "channel=edge",
+        "--var",
+        "pr=1",
+    ]);
+    assert!(
+        stderr.contains("--var pr has no {var.pr} placeholder"),
+        "{stderr}"
+    );
+    let stderr = publish(&["-p", "missing", "--version", "0.1.0-main.1"]);
+    assert!(
+        stderr.contains("has no Presswerk profile \"missing\""),
+        "{stderr}"
+    );
+    let stderr = publish(&[
+        "-p",
+        "main",
+        "--version",
+        "0.1.0-main.1",
+        "--var",
+        "channel=edge",
+        "--artifact",
+        "npm.lib=flake.nix",
+    ]);
+    assert!(
+        stderr.contains("--artifact npm.lib: profile \"main\" declares no publisher npm.lib"),
+        "{stderr}"
+    );
+    // With everything in place, the secrets are checked before any write.
+    let stderr = publish(&[
+        "-p",
+        "main",
+        "--version",
+        "0.1.0-main.1",
+        "--var",
+        "channel=edge",
+    ]);
+    assert!(
+        stderr.contains("for publishers.oci-image.image.password is not set"),
+        "{stderr}"
+    );
+    assert_eq!(repository.git(["tag", "--list"]), "");
+}

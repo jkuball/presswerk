@@ -13,7 +13,8 @@ use crate::publication::{
 use crate::publishers::shared::alias::{self, Position};
 use crate::publishers::shared::secrets::{Credential, Secrets};
 use crate::publishers::{
-    Completeness, Context, Description, Labels, Publisher, PublisherType, shared,
+    Completeness, Context, Description, EmbeddedVersion, Labels, Publisher, PublisherType,
+    ReplacedArtifact, shared,
 };
 use flate2::read::GzDecoder;
 use regex::Regex;
@@ -764,7 +765,8 @@ impl Npm {
             &declaration.registry,
             Some(declaration.authentication(&ctx.session.secrets)?),
         )?;
-        let runner = NpmPublisher::new(Box::new(client), declaration.clone());
+        let runner = NpmPublisher::new(Box::new(client), declaration.clone())
+            .with_impure(ctx.session.impure);
         Ok(self.runner.get_or_init(|| runner))
     }
 }
@@ -779,6 +781,32 @@ impl PublisherType for Npm {
             declaration,
             runner: OnceLock::new(),
         })
+    }
+
+    /// Replaces the package tarball; its version is the one in `package/package.json`.
+    fn replace_artifacts(
+        declaration: &mut Value,
+        files: &[PathBuf],
+        _directory: &Path,
+    ) -> Result<Vec<ReplacedArtifact>, String> {
+        let [file] = files else {
+            return Err(format!(
+                "an npm publisher takes exactly one package tarball, given {}",
+                files.len()
+            ));
+        };
+        if file.extension().is_none_or(|extension| extension != "tgz") {
+            return Err(format!(
+                "{} is no npm package tarball (.tgz)",
+                file.display()
+            ));
+        }
+        let package = LocalPackage::read(file).map_err(|error| error.to_string())?;
+        declaration["package"] = Value::String(file.display().to_string());
+        Ok(vec![ReplacedArtifact {
+            path: file.clone(),
+            version: EmbeddedVersion::SemVer(package.version().to_owned()),
+        }])
     }
 }
 
@@ -835,6 +863,15 @@ impl Publisher for Npm {
 
     fn labels(&self) -> Labels {
         LABELS
+    }
+
+    fn check_impure(&self) -> Result<(), String> {
+        match alias::partial_version_template(&self.declaration.aliases) {
+            Some(alias) => Err(format!(
+                "npm alias {alias:?} follows part of the version, which `publish --impure` must not move; override the aliases of this profile, such as with lib.mkForce"
+            )),
+            None => Ok(()),
+        }
     }
 }
 
@@ -908,6 +945,8 @@ pub struct NpmPublisher {
     verify_delays: Vec<Duration>,
     /// Read on first use.
     local: OnceLock<LocalPackage>,
+    /// Whether the run is `publish --impure`, whose pre-release moves the aliases forward.
+    impure: bool,
 }
 
 impl NpmPublisher {
@@ -918,7 +957,15 @@ impl NpmPublisher {
             declaration,
             verify_delays: VERIFY_DELAYS.to_vec(),
             local: OnceLock::new(),
+            impure: false,
         }
+    }
+
+    /// Let a pre-release move the aliases forward, as `publish --impure` does.
+    #[must_use]
+    pub fn with_impure(mut self, impure: bool) -> Self {
+        self.impure = impure;
+        self
     }
 
     /// How long to wait, one delay after another, for the registry to show a published version.
@@ -1018,7 +1065,7 @@ impl NpmPublisher {
         Ok(aliases
             .into_iter()
             .map(|alias| {
-                let position = alias_position(dist_tags, &alias, version);
+                let position = alias_position(dist_tags, &alias, version, self.impure);
                 (alias, position)
             })
             .collect())
@@ -1098,7 +1145,7 @@ impl NpmPublisher {
                     ))
                 };
                 let position = match self.registry.dist_tags(name) {
-                    Ok(dist_tags) => alias_position(&dist_tags, &alias, version),
+                    Ok(dist_tags) => alias_position(&dist_tags, &alias, version, self.impure),
                     Err(error) => {
                         return ArtifactStep {
                             step: match error {
@@ -1129,11 +1176,12 @@ fn alias_position(
     dist_tags: &BTreeMap<String, String>,
     alias: &str,
     version: &Version,
+    impure: bool,
 ) -> Position {
     match dist_tags.get(alias) {
-        None => alias::position(None, version),
+        None => alias::position(None, version, impure),
         Some(current) => match Version::parse(current) {
-            Ok(current) => alias::position(Some(&current), version),
+            Ok(current) => alias::position(Some(&current), version, impure),
             Err(_) => Position::Kept(format!("points to {current:?}, no version")),
         },
     }

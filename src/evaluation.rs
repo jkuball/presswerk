@@ -1,4 +1,4 @@
-use crate::declaration::{DeclarationError, ReleaseDeclaration};
+use crate::declaration::{DeclarationError, Purity, ReleaseDeclaration};
 use anyhow::{Context as _, anyhow};
 use git2::{ErrorCode, ObjectType, Oid, Repository};
 use serde::Deserialize;
@@ -21,9 +21,15 @@ pub fn evaluate_release_declaration(
     ReleaseDeclarationEvaluator::new().evaluate(repository_path, revision)
 }
 
+/// The declaration every command reads unless `publish --impure --profile` names another.
+pub const DEFAULT_PROFILE: &str = "default";
+
 #[derive(Debug, Default)]
 pub struct ReleaseDeclarationEvaluator {
     store_url: Option<String>,
+    /// The flake output `presswerk.<profile>`; `default` if unset.
+    profile: Option<String>,
+    purity: Purity,
 }
 
 impl ReleaseDeclarationEvaluator {
@@ -34,7 +40,17 @@ impl ReleaseDeclarationEvaluator {
     pub fn with_store_url(store_url: impl Into<String>) -> Self {
         Self {
             store_url: Some(store_url.into()),
+            ..Self::default()
         }
+    }
+
+    /// Reads `presswerk.<profile>` instead of `presswerk.default`, as `purity` says, for
+    /// `publish --impure`.
+    #[must_use]
+    pub fn with_profile(mut self, profile: impl Into<String>, purity: Purity) -> Self {
+        self.profile = Some(profile.into());
+        self.purity = purity;
+        self
     }
 
     pub fn evaluate(
@@ -68,12 +84,18 @@ impl ReleaseDeclarationEvaluator {
             .append_pair("rev", &commit_id.to_string());
         let flake_reference = format!("git+{url}");
 
-        evaluate_pinned_flake(&flake_reference, commit_id, self.store_url.as_deref()).map(
-            |declaration| EvaluatedReleaseDeclaration {
-                commit: commit_id,
-                declaration,
-            },
+        let profile = self.profile.as_deref().unwrap_or(DEFAULT_PROFILE);
+        evaluate_pinned_flake(
+            &flake_reference,
+            commit_id,
+            self.store_url.as_deref(),
+            profile,
+            &self.purity,
         )
+        .map(|declaration| EvaluatedReleaseDeclaration {
+            commit: commit_id,
+            declaration,
+        })
     }
 }
 
@@ -87,7 +109,7 @@ fn contains_blob(tree: &git2::Tree<'_>, path: &str) -> Result<bool, EvaluationEr
 
 #[derive(Deserialize)]
 struct NixEvaluation {
-    /// `None` if the flake has no `presswerk.default` output.
+    /// `None` if the flake has no `presswerk.<profile>` output.
     declaration: Option<serde_json::Value>,
     revision: Option<String>,
 }
@@ -96,11 +118,15 @@ fn evaluate_pinned_flake(
     reference: &str,
     expected_commit: Oid,
     store_url: Option<&str>,
+    profile: &str,
+    purity: &Purity,
 ) -> Result<ReleaseDeclaration, EvaluationError> {
     let reference = serde_json::to_string(reference).expect("flake reference is a JSON string");
+    // A quoted attribute, so a profile name cannot change the expression.
+    let attribute = serde_json::to_string(profile).expect("profile name is a JSON string");
     // A virtual lock update omits sourceInfo.rev, so return it beside the declaration.
     let expression = format!(
-        "let flake = builtins.getFlake {reference}; in {{ declaration = flake.presswerk.default or null; revision = flake.sourceInfo.rev or null; }}"
+        "let flake = builtins.getFlake {reference}; in {{ declaration = flake.presswerk.{attribute} or null; revision = flake.sourceInfo.rev or null; }}"
     );
     let mut command = Command::new("nix");
     command.args([
@@ -144,12 +170,18 @@ fn evaluate_pinned_flake(
     }
 
     let Some(declaration) = evaluated.declaration else {
+        if profile != DEFAULT_PROFILE {
+            return Err(EvaluationError::MissingProfile {
+                commit: expected_commit,
+                profile: profile.to_owned(),
+            });
+        }
         return Err(EvaluationError::MissingDeclaration(expected_commit));
     };
     let json = serde_json::to_string(&declaration)
         .context("encode evaluated release declaration")
         .map_err(EvaluationError::Nix)?;
-    ReleaseDeclaration::from_json(&json).map_err(EvaluationError::Declaration)
+    ReleaseDeclaration::from_json_with(&json, purity).map_err(EvaluationError::Declaration)
 }
 
 #[derive(Debug)]
@@ -160,6 +192,11 @@ pub enum EvaluationError {
     InvalidRepositoryPath(PathBuf),
     /// The commit has no `flake.nix` or its flake has no `presswerk.default` output.
     MissingDeclaration(Oid),
+    /// The flake has no `presswerk.<profile>` output for `publish --impure --profile`.
+    MissingProfile {
+        commit: Oid,
+        profile: String,
+    },
     MissingLockFile(Oid),
     LockFileRequiresChanges(Oid),
     UnexpectedLockedRevision {
@@ -185,6 +222,10 @@ impl fmt::Display for EvaluationError {
             Self::MissingDeclaration(commit) => write!(
                 formatter,
                 "commit {commit} has no Presswerk declaration (flake output `presswerk.default`)"
+            ),
+            Self::MissingProfile { commit, profile } => write!(
+                formatter,
+                "commit {commit} has no Presswerk profile {profile:?} (flake output `presswerk.{profile}`)"
             ),
             Self::MissingLockFile(commit) => {
                 write!(formatter, "commit {commit} does not contain flake.lock")

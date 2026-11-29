@@ -10,13 +10,15 @@ use crate::publication::{
 };
 use crate::publishers::shared::secrets::Credential;
 use crate::publishers::{
-    Completeness, Context, Description, Labels, Publisher, PublisherType, WarningLevel, shared,
+    Completeness, Context, Description, EmbeddedVersion, Labels, Publisher, PublisherType,
+    ReplacedArtifact, WarningLevel, shared,
 };
 use package::LocalCrate;
 use registry::{CargoRegistry, HttpRegistry, IndexEntry};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use url::Url;
@@ -141,6 +143,32 @@ impl PublisherType for Cargo {
             declaration,
             runner: OnceLock::new(),
         })
+    }
+
+    /// Replaces the `.crate` archive; its version is `package.version` of its `Cargo.toml`.
+    fn replace_artifacts(
+        declaration: &mut Value,
+        files: &[PathBuf],
+        _directory: &Path,
+    ) -> Result<Vec<ReplacedArtifact>, String> {
+        let [file] = files else {
+            return Err(format!(
+                "a cargo publisher takes exactly one .crate archive, given {}",
+                files.len()
+            ));
+        };
+        if file
+            .extension()
+            .is_none_or(|extension| extension != "crate")
+        {
+            return Err(format!("{} is no crate archive (.crate)", file.display()));
+        }
+        let version = package::embedded_version(file).map_err(|error| error.to_string())?;
+        declaration["crate"] = Value::String(file.display().to_string());
+        Ok(vec![ReplacedArtifact {
+            path: file.clone(),
+            version: EmbeddedVersion::SemVer(version),
+        }])
     }
 }
 

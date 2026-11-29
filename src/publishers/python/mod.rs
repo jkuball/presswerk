@@ -10,14 +10,15 @@ use crate::publication::{
 };
 use crate::publishers::shared::secrets::Credential;
 use crate::publishers::{
-    Completeness, Context, Description, Labels, Publisher, PublisherType, shared,
+    Completeness, Context, Description, EmbeddedVersion, Labels, Publisher, PublisherType,
+    ReplacedArtifact, shared,
 };
 use distribution::{Distribution, Filename, normalize};
 use index::{HttpIndex, Index, IndexFile, Login};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use url::Url;
@@ -170,6 +171,28 @@ impl PublisherType for Python {
             declaration,
             runner: OnceLock::new(),
         })
+    }
+
+    /// Replaces the distributions with wheels and sdists given one by one; the directory that
+    /// links them stands in for the declared one. Each version is `Version` of its core metadata.
+    fn replace_artifacts(
+        declaration: &mut Value,
+        files: &[PathBuf],
+        directory: &Path,
+    ) -> Result<Vec<ReplacedArtifact>, String> {
+        let mut replaced = Vec::with_capacity(files.len());
+        for file in files {
+            let distribution = Distribution::read(file).map_err(|error| error.to_string())?;
+            let version = distribution
+                .field("version")
+                .ok_or_else(|| format!("{} has no Version in its metadata", file.display()))?;
+            replaced.push(ReplacedArtifact {
+                path: file.clone(),
+                version: EmbeddedVersion::Pep440(version.to_owned()),
+            });
+        }
+        declaration["distributions"] = Value::String(directory.display().to_string());
+        Ok(replaced)
     }
 }
 

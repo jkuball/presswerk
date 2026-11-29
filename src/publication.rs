@@ -10,7 +10,7 @@ use git2::{ErrorCode, ObjectType, Oid, Repository, Signature};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -549,8 +549,10 @@ pub enum PublishOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublishReport {
     pub commit: String,
+    /// The release tag, or the version of an impure publication, which has no tag.
     pub tag: String,
-    pub tag_step: TagStep,
+    /// What happened to the tag; `None` for `publish --impure`, which pushes none.
+    pub tag_step: Option<TagStep>,
     /// One outcome per publisher, named like its declaration, such as `github-release.default`.
     pub publisher_outcomes: Vec<(String, PublisherOutcome)>,
 }
@@ -576,7 +578,7 @@ impl PublishReport {
     /// Whether every step was already complete before this run.
     #[must_use]
     pub fn changed_nothing(&self) -> bool {
-        self.tag_step == TagStep::AlreadyPushed
+        self.tag_step != Some(TagStep::Pushed)
             && self.publisher_outcomes.iter().all(|(_, outcome)| {
                 matches!(
                     outcome,
@@ -704,19 +706,7 @@ pub fn publish_to_remote(
         .map_err(|error| PublicationError::new(error.to_string()))?;
     crate::publishers::check_claims(&declaration.publishers, &declaration.version)
         .map_err(PublicationError::new)?;
-    // Every declared secret was resolved up front, so a missing one stops before anything is
-    // written, even if this run would not have needed it.
-    let missing = session.secrets.missing();
-    if !missing.is_empty() {
-        return Err(PublicationError::new(format!(
-            "{}; publish needs every declared secret before it writes anything",
-            missing
-                .iter()
-                .map(|(path, source)| format!("secret {source} for publishers.{path} is not set"))
-                .collect::<Vec<_>>()
-                .join("; ")
-        )));
-    }
+    check_secrets(&session)?;
 
     let tag = declaration
         .tag
@@ -743,23 +733,8 @@ pub fn publish_to_remote(
             .map_err(|error| PublicationError::new(format!("{}: {error}", node.name)))?;
     }
 
-    // Every artifact must be obtainable without building before anything is written.
-    let artifacts: Vec<_> = publishers
-        .iter()
-        .flat_map(|node| {
-            node.publisher
-                .artifacts()
-                .into_iter()
-                .map(move |(label, path)| (format!("{} {label}", node.name), path))
-        })
-        .collect();
     // The roots keep the artifacts from garbage collection until every publisher has run.
-    let _artifact_roots = crate::artifacts::fetch(
-        artifacts
-            .iter()
-            .map(|(label, path)| (label.clone(), path.as_str())),
-    )
-    .map_err(|error| PublicationError::new(error.to_string()))?;
+    let _artifact_roots = fetch_artifacts(&publishers, &HashSet::new())?;
 
     let (tag_publisher, trusted_predecessor) = match tag_publisher.state(&release)? {
         RemoteState::Missing => {
@@ -805,13 +780,54 @@ pub fn publish_to_remote(
     Ok(PublishOutcome::Published(PublishReport {
         commit: release.commit,
         tag: release.tag,
-        tag_step,
+        tag_step: Some(tag_step),
         publisher_outcomes: publishers
             .into_iter()
             .zip(outcomes)
             .map(|(publisher, outcome)| (publisher.name, outcome))
             .collect(),
     }))
+}
+
+/// Stops before anything is written if a declared secret is not set. Every declared secret was
+/// resolved up front, so a missing one stops the run even if it would not have needed it.
+pub(crate) fn check_secrets(session: &Session) -> Result<(), PublicationError> {
+    let missing = session.secrets.missing();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(PublicationError::new(format!(
+        "{}; publish needs every declared secret before it writes anything",
+        missing
+            .iter()
+            .map(|(path, source)| format!("secret {source} for publishers.{path} is not set"))
+            .collect::<Vec<_>>()
+            .join("; ")
+    )))
+}
+
+/// Fetches every artifact of the publishers from the store without building, before anything
+/// is written, except those of the publishers in `replaced`, whose files come from elsewhere.
+pub(crate) fn fetch_artifacts(
+    publishers: &[PublisherNode],
+    replaced: &HashSet<String>,
+) -> Result<crate::artifacts::ArtifactRoots, PublicationError> {
+    let artifacts: Vec<_> = publishers
+        .iter()
+        .filter(|node| !replaced.contains(&node.name))
+        .flat_map(|node| {
+            node.publisher
+                .artifacts()
+                .into_iter()
+                .map(move |(label, path)| (format!("{} {label}", node.name), path))
+        })
+        .collect();
+    crate::artifacts::fetch(
+        artifacts
+            .iter()
+            .map(|(label, path)| (label.clone(), path.as_str())),
+    )
+    .map_err(|error| PublicationError::new(error.to_string()))
 }
 
 /// Publishes the tag, then completes every named publisher, and reports what each step found,
@@ -864,12 +880,36 @@ pub fn publish_in_session(
     fail_fast: bool,
     progress: &mut Progress<'_>,
 ) -> Result<(TagStep, Vec<PublisherOutcome>), PublicationError> {
-    let tag_state = tag_publisher.state(release);
+    let (tag_step, outcomes) = run_publishers(
+        Some(tag_publisher),
+        release,
+        publishers,
+        session,
+        jobs,
+        fail_fast,
+        progress,
+    )?;
+    Ok((tag_step.expect("a tag publisher reports a step"), outcomes))
+}
+
+/// Publishes the tag, if there is a tag publisher, then completes every publisher. Every state is
+/// checked before anything is written.
+pub(crate) fn run_publishers(
+    tag_publisher: Option<&dyn TagPublisher>,
+    release: &Release,
+    publishers: &[PublisherNode],
+    session: &Session,
+    jobs: NonZeroUsize,
+    fail_fast: bool,
+    progress: &mut Progress<'_>,
+) -> Result<(Option<TagStep>, Vec<PublisherOutcome>), PublicationError> {
+    let tag_state = tag_publisher.map(|tag_publisher| tag_publisher.state(release));
     let states = publisher_states(release, publishers, session, jobs);
-    let tag_step = match tag_state? {
-        RemoteState::Missing => TagStep::Pushed,
-        RemoteState::Matching => TagStep::AlreadyPushed,
-        RemoteState::Conflicting(message) => return Err(PublicationError::new(message)),
+    let tag_step = match tag_state.transpose()? {
+        None => None,
+        Some(RemoteState::Missing) => Some(TagStep::Pushed),
+        Some(RemoteState::Matching) => Some(TagStep::AlreadyPushed),
+        Some(RemoteState::Conflicting(message)) => return Err(PublicationError::new(message)),
     };
     for state in &states {
         match state {
@@ -882,11 +922,13 @@ pub fn publish_in_session(
     }
     let states: Vec<_> = states.into_iter().map(Result::unwrap).collect();
 
-    tag_publisher.publish(release)?;
-    progress(PublishEvent::Tag {
-        tag: &release.tag,
-        step: tag_step,
-    });
+    if let (Some(tag_publisher), Some(step)) = (tag_publisher, tag_step) {
+        tag_publisher.publish(release)?;
+        progress(PublishEvent::Tag {
+            tag: &release.tag,
+            step,
+        });
+    }
 
     enum Execution {
         Pending,
@@ -1042,13 +1084,15 @@ pub fn publish_in_session(
         Ok(())
     })?;
 
-    match tag_publisher.state(release)? {
-        RemoteState::Matching => {}
-        state => {
-            return Err(PublicationError::new(format!(
-                "Git tag {:?} was not published: {state:?}",
-                release.tag
-            )));
+    if let Some(tag_publisher) = tag_publisher {
+        match tag_publisher.state(release)? {
+            RemoteState::Matching => {}
+            state => {
+                return Err(PublicationError::new(format!(
+                    "Git tag {:?} was not published: {state:?}",
+                    release.tag
+                )));
+            }
         }
     }
     Ok((

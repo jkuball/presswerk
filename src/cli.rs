@@ -23,7 +23,7 @@ pub enum Command {
         #[arg(long, value_name = "TAG=SHA")]
         trust_predecessor: Option<String>,
     },
-    /// Publish an exact release candidate.
+    /// Publish an exact release candidate, or with `--impure` a build that is no release.
     Publish {
         /// Stop starting publishers after the first failure.
         #[arg(long)]
@@ -34,6 +34,27 @@ pub enum Command {
         /// Maximum number of publisher nodes to check or publish at once.
         #[arg(long, default_value = "8", value_name = "N")]
         jobs: NonZeroUsize,
+        /// Publish something the commit alone does not determine, such as the build of a pull request: no Git tag, no release history, and a version that must be a pre-release. The publishers still check their remote state, so a retry changes nothing and different bytes under the same version fail.
+        #[arg(long)]
+        impure: bool,
+        /// With `--impure`: the profile to publish, the flake output `presswerk.<NAME>`.
+        #[arg(
+            short,
+            long,
+            value_name = "NAME",
+            default_value = "default",
+            requires = "impure"
+        )]
+        profile: String,
+        /// With `--impure`: an archive that replaces the store paths of one publisher, such as `npm.lib=./lib.tgz`. Repeatable; a Python publisher takes several. Presswerk reads only the version embedded in it.
+        #[arg(long = "artifact", value_name = "PUBLISHER=PATH", requires = "impure")]
+        artifacts: Vec<String>,
+        /// With `--impure`: the value of the placeholder `{var.<KEY>}` in the profile's publishers. Repeatable; every placeholder needs a value and every value a placeholder.
+        #[arg(long = "var", value_name = "KEY=VALUE", requires = "impure")]
+        variables: Vec<String>,
+        /// With `--impure`: the version to publish, a SemVer pre-release. Required when no artifact carries a version; otherwise every artifact must carry it.
+        #[arg(long, value_name = "VERSION", requires = "impure")]
+        version: Option<String>,
     },
 }
 

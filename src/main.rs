@@ -2,12 +2,13 @@ use anyhow::Result;
 use clap::{CommandFactory, Parser};
 use presswerk::analysis::GitCliffAnalyzer;
 use presswerk::cli::{Cli, Command};
+use presswerk::impure::{ImpureRequest, publish_impure};
 use presswerk::preparation::{
     ReleasePlan, build_head_preparation_plan, build_head_release_plan, is_worktree_dirty,
     prepare_release, render_plan,
 };
 use presswerk::publication::{
-    AssetStep, PublishEvent, PublishOutcome, PublisherStep, TagStep, publish,
+    AssetStep, PublishEvent, PublishOutcome, PublishReport, PublisherStep, TagStep, publish,
 };
 use presswerk::publishers::shared::secrets::redact;
 use presswerk::release_commit::TrustedPredecessor;
@@ -133,6 +134,40 @@ fn run() -> Result<bool> {
             revision,
             fail_fast,
             jobs,
+            impure: true,
+            profile,
+            artifacts,
+            variables,
+            version,
+        } => {
+            let request = ImpureRequest {
+                revision,
+                profile,
+                artifacts,
+                variables,
+                version,
+            };
+            let report = publish_impure(".", &request, jobs, fail_fast, &mut print_publish_event)?;
+            let commit = short_commit(&report.commit);
+            print_report_warnings(&report);
+            if !report.complete() {
+                print_partial(&report, commit);
+                successful = false;
+            } else if report.changed_nothing() {
+                outln!(
+                    "{} from {commit} was already published; nothing changed.",
+                    report.tag
+                );
+            } else {
+                outln!("Published {} from {commit} without a tag.", report.tag);
+            }
+        }
+        Command::Publish {
+            revision,
+            fail_fast,
+            jobs,
+            impure: false,
+            ..
         } => match publish(".", &revision, jobs, fail_fast, &mut print_publish_event)? {
             PublishOutcome::NothingToDo { commit } => outln!(
                 "Nothing to publish: {} is not a release commit.",
@@ -140,30 +175,9 @@ fn run() -> Result<bool> {
             ),
             PublishOutcome::Published(report) => {
                 let commit = short_commit(&report.commit);
-                let warnings = report.warnings();
-                if !warnings.is_empty() {
-                    errln!(
-                        "warning: {} could not be updated; {} is complete, publish it again to repair",
-                        warnings
-                            .iter()
-                            .map(|(name, _)| *name)
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                        report.tag
-                    );
-                }
+                print_report_warnings(&report);
                 if !report.complete() {
-                    let failed = report.failed();
-                    let skipped = report.skipped();
-                    outln!(
-                        "Published {} from {commit} partially; {failed} {}, {skipped} skipped.",
-                        report.tag,
-                        if failed == 1 {
-                            "publisher failed"
-                        } else {
-                            "publishers failed"
-                        }
-                    );
+                    print_partial(&report, commit);
                     successful = false;
                 } else if report.changed_nothing() {
                     outln!(
@@ -177,6 +191,36 @@ fn run() -> Result<bool> {
         },
     }
     Ok(successful)
+}
+
+/// Names the best-effort steps that failed, such as an alias that could not move.
+fn print_report_warnings(report: &PublishReport) {
+    let warnings = report.warnings();
+    if !warnings.is_empty() {
+        errln!(
+            "warning: {} could not be updated; {} is complete, publish it again to repair",
+            warnings
+                .iter()
+                .map(|(name, _)| *name)
+                .collect::<Vec<_>>()
+                .join(", "),
+            report.tag
+        );
+    }
+}
+
+fn print_partial(report: &PublishReport, commit: &str) {
+    let failed = report.failed();
+    let skipped = report.skipped();
+    outln!(
+        "Published {} from {commit} partially; {failed} {}, {skipped} skipped.",
+        report.tag,
+        if failed == 1 {
+            "publisher failed"
+        } else {
+            "publishers failed"
+        }
+    );
 }
 
 fn trusted_predecessor(argument: Option<&str>) -> Result<Option<TrustedPredecessor>> {

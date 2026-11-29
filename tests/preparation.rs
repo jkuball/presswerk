@@ -52,6 +52,7 @@ fn declaration(version: &str) -> ReleaseDeclaration {
         },
         publishers: github_release("owner/project", BTreeMap::new()),
         trusted_predecessor: None,
+        impure: false,
     }
 }
 

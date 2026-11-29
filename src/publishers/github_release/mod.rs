@@ -184,6 +184,10 @@ impl Publisher for GithubRelease {
         vec![("token", &self.declaration.token)]
     }
 
+    fn check_impure(&self) -> Result<(), String> {
+        Err("a GitHub Release needs a Git tag, which `publish --impure` never pushes; disable it in this profile with enable = false".into())
+    }
+
     fn describe(&self, _version: &Version, tag: &str) -> Result<Description, String> {
         Ok(Description {
             target: self.declaration.repository.clone(),

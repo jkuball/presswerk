@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+- ✨ `publish --impure` publishes a pre-release that is no release, such as the build of a pull
+  request, without a tag, from the profile that `--profile` names, with `--artifact`, `--var`, and
+  `--version`.
+- ✨ Under `publish --impure`, aliases move to the pre-release, still only forward, and may use
+  `{var.<key>}` placeholders.
+
 ## [0.23.2] - 2026-11-25
 
 - 📝 Every release in the changelog starts with hand-written highlights and folds its commits

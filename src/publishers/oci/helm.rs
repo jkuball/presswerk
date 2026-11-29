@@ -130,6 +130,40 @@ impl PublisherType for OciHelm {
             runner: OnceLock::new(),
         })
     }
+
+    /// Replaces the packaged chart; its version is `version` in its top-level `Chart.yaml`.
+    fn replace_artifacts(
+        declaration: &mut Value,
+        files: &[PathBuf],
+        _directory: &Path,
+    ) -> Result<Vec<crate::publishers::ReplacedArtifact>, String> {
+        let [file] = files else {
+            return Err(format!(
+                "an oci-helm publisher takes exactly one packaged chart, given {}",
+                files.len()
+            ));
+        };
+        if file.extension().is_none_or(|extension| extension != "tgz") {
+            return Err(format!(
+                "{} is no packaged Helm chart (.tgz)",
+                file.display()
+            ));
+        }
+        let (_, metadata) = read_chart_metadata(file).map_err(|error| error.to_string())?;
+        let chart: Value = serde_yaml_ng::from_slice(&metadata).map_err(|error| {
+            format!("could not parse Chart.yaml in {}: {error}", file.display())
+        })?;
+        let version = chart
+            .get("version")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("Chart.yaml in {} has no string version", file.display()))?;
+        let version = crate::publishers::EmbeddedVersion::SemVer(version.to_owned());
+        declaration["chart"] = Value::String(file.display().to_string());
+        Ok(vec![crate::publishers::ReplacedArtifact {
+            path: file.clone(),
+            version,
+        }])
+    }
 }
 
 /// Whether the release tag of `release` points to its chart from `chart`, as `manifest` reads
