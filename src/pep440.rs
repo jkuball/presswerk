@@ -2,7 +2,8 @@
 //!
 //! There is no general conversion from SemVer to PEP 440, only from known forms. A release keeps
 //! its spelling, and a pre-release of exactly one known identifier and one number is spelled by a
-//! built-in table. Anything else fails, and so does build metadata, which would become a local
+//! built-in table, and Presswerk's own form of `version describe` gets its development release.
+//! Anything else fails, and so does build metadata, which would become a local
 //! version that PyPI refuses.
 
 use semver::{BuildMetadata, Prerelease, Version};
@@ -16,9 +17,17 @@ use std::str::FromStr;
 /// `rc.N` become `1.2.3aN`, `1.2.3bN`, and `1.2.3rcN`. Every other pre-release, including other
 /// spellings such as `a.N` or `c.N`, and any build metadata is an error, so that two SemVer
 /// versions never share one PEP 440 version.
+///
+/// The one exception is Presswerk's own form of `version describe`,
+/// `1.2.3-<label>.<seconds>.g<sha>`, which becomes `1.2.3.dev<N>` as `describe --format pep440`
+/// spells the same commit. PEP 440 has no room for the label, so descriptions of one commit with
+/// different labels share their PEP 440 version.
 pub fn to_pep440(version: &Version) -> Result<String, Pep440Error> {
     if version.build != BuildMetadata::EMPTY {
         return Err(Pep440Error::BuildMetadata(version.clone()));
+    }
+    if let Some(description) = crate::describe::pep440_spelling(version) {
+        return Ok(description);
     }
     let release = format!("{}.{}.{}", version.major, version.minor, version.patch);
     if version.pre == Prerelease::EMPTY {
@@ -175,6 +184,53 @@ mod tests {
         ] {
             assert_eq!(to_pep440(&semver(version)).unwrap(), expected, "{version}");
         }
+    }
+
+    const SHA: &str = "0123abc456def7890123abc456def7890123abcd";
+
+    #[test]
+    fn descriptions_become_development_releases() {
+        // 0x0123abc = 1_194_684.
+        for label in ["dev", "pr123", "rc", "alpha"] {
+            let version = semver(&format!("1.3.0-{label}.1795962612.g{SHA}"));
+            assert_eq!(
+                to_pep440(&version).unwrap(),
+                "1.3.0.dev1795962612001194684",
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
+    fn descriptions_match_their_pep440_spelling() {
+        let version = semver(&format!("1.3.0-pr123.1795962612.g{SHA}"));
+        assert!(same_version("1.3.0.dev1795962612001194684", &version));
+        assert!(same_version("1.3.0.0.dev1795962612001194684", &version));
+        assert!(!same_version("1.3.0.dev1795962612001194685", &version));
+        assert!(!same_version("1.3.0", &version));
+    }
+
+    #[test]
+    fn near_descriptions_fail() {
+        for version in [
+            format!("1.3.0-dev.1795962612.{SHA}"),
+            format!("1.3.0-dev.1795962612.g{}", &SHA[..39]),
+            format!("1.3.0-dev.0.g{SHA}"),
+            format!("1.3.0-dev.1795962612.g{SHA}.1"),
+            format!("1.3.0-dev.99999999999999999999.g{SHA}"),
+        ] {
+            let version = semver(&version);
+            assert_eq!(
+                to_pep440(&version),
+                Err(Pep440Error::UnsupportedPrerelease(version.clone())),
+                "{version}"
+            );
+        }
+        let version = semver(&format!("1.3.0-dev.1795962612.g{SHA}+build"));
+        assert_eq!(
+            to_pep440(&version),
+            Err(Pep440Error::BuildMetadata(version.clone()))
+        );
     }
 
     #[test]
