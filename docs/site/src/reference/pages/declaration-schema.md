@@ -67,7 +67,8 @@ Every field is required unless noted otherwise, and unknown fields are rejected.
   maps platforms such as `linux/amd64` to absolute store paths of image archives or executables
   that write an uncompressed one to stdout. Its `tags` and `aliases` are lists of templates that
   may use `{major}`, `{minor}`, and `{patch}`; every tag contains `{version}`, no alias does, and
-  `aliases` may be missing in older declarations. `compression` has either `gzip` or `zstd`, each
+  `aliases` may be missing in older declarations. `tags` is empty only in a declaration with
+  `impure`. `compression` has either `gzip` or `zstd`, each
   with its `level`; it may be missing in older declarations and then means gzip at level 6.
   `npm` may be missing in older declarations. An npm publisher has the `name` of its package, the
   absolute store path of its `package` tarball or of a directory with exactly one, its `registry`
@@ -79,6 +80,12 @@ Every field is required unless noted otherwise, and unknown fields are rejected.
   `python` may be missing in older declarations. A Python publisher has the project `name`, the
   absolute store path of its `distributions` directory, a `repositoryUrl` and an `indexUrl`, and a
   `username` and a `password` credential.
+  Any string of a publisher may contain a `{var.<key>}` placeholder, which only
+  `presswerk publish --impure --var <key>=<value>` fills; every other command refuses it. A
+  publisher with `enable = false` in the release options is left out, together with the `after`
+  edges that name it.
+- `impure`: optional, and present only as `true`. The declaration is only for
+  `presswerk publish --impure`, and every other command refuses it.
 - `trustedPredecessor`: optional, and present only when declared. The previous release the CLI
   trusts without reading its declaration, with its `tag` and the full hexadecimal `commit` SHA
   that tag points to.

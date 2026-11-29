@@ -1,0 +1,171 @@
+---
+title: Impure publication
+description: Publish builds that are no release, such as those of a pull request, with publish --impure and profiles.
+sidebar:
+  label: Impure publication
+---
+
+A release is determined by its commit: `prepare` writes the version and notes into a release
+commit, and `publish` tags exactly that commit. Some things you want to publish are not releases,
+such as the build of a pull request, the documentation of a pull request, or the newest build of
+the main branch. `presswerk publish --impure` publishes them with the same publishers and the same
+checks, without making them releases.
+
+An impure publication:
+
+- pushes no Git tag, has no release commit, and never enters the release history, so `plan` and
+  `prepare` never see it;
+- needs a version that is a SemVer pre-release, such as `1.3.0-pr123.1795962612.g0123abc…`, so it
+  can never take a name a release needs;
+- still compares every publisher's remote state before anything is written, so a retry with the
+  same inputs changes nothing and different bytes under the same version fail the run;
+- moves the aliases of its profile, only forward, so an older build that finishes after a newer
+  one leaves them at the newer one.
+
+A publisher that needs a tag, such as the [GitHub Release](/reference/publishers/github-release/),
+fails the run before anything is written. So does an alias that follows part of the version, such
+as `{major}.{minor}`: a pull request must not move the line of a release.
+
+## Profiles
+
+`--profile <name>` (`-p`) publishes the flake output `presswerk.<name>`, and without it `--impure`
+publishes `presswerk.default`. A profile is another call of `lib.mkRelease`. It shares the release
+through `imports` and overrides it with the usual module priorities:
+
+```nix title="flake.nix"
+let
+  release = {
+    sourceRoot = self.outPath;
+    versionFiles.cargo.app = { };
+    analyzer.gitmoji.enable = true;
+    publishers.github-release.default.repository = "owner/project";
+    publishers.oci-image.app = {
+      repository = "ghcr.io/owner/project";
+      platforms."linux/amd64" = self.packages.x86_64-linux.image;
+      aliases = [ "latest" "{major}" ];
+      username.env = "GITHUB_ACTOR";
+      password.env = "GITHUB_TOKEN";
+    };
+  };
+in
+{
+  presswerk.default = presswerk.lib.mkRelease release;
+
+  presswerk.pr = presswerk.lib.mkRelease {
+    imports = [ release ];
+    impure = true;
+    publishers.github-release.default.enable = false;
+    publishers.oci-image.app.aliases = lib.mkForce [ "pr{var.pr}" ];
+  };
+}
+```
+
+The module system cannot remove what an import declares, so every publisher has
+[`enable`](/reference/options/), `true` by default. A disabled publisher is left out of the
+declaration, together with the `after` and `before` edges that name it.
+
+[`impure = true`](/reference/options/#impure) marks a declaration as only for
+`publish --impure`. Every other command refuses it, `plan` and `prepare` included, so a profile
+can never produce a release by mistake.
+
+## Options
+
+These options are only valid with `--impure`:
+
+- `--version <version>`: the version to publish. It is required when no artifact carries a version,
+  such as for a profile with only OCI images, and must match the artifacts otherwise. A version
+  that `presswerk version describe` derives from the commit and its history fits: the same
+  revision always gives the same version, and later commits sort higher.
+- `--var <key>=<value>`: fills the placeholder `{var.<key>}` in the tags, aliases, and other
+  templated names of the profile's publishers, such as `pr{var.pr}`. Every placeholder needs a
+  value and every value a placeholder; the publisher checks the result as usual, such as an OCI tag
+  for its allowed characters.
+- `--artifact <publisher>=<path>`: replaces the store paths of one publisher with a file produced
+  elsewhere, such as by a packaging job earlier in CI. A Python publisher takes several. Presswerk
+  reads only the version embedded in each archive: `METADATA` of a wheel, `PKG-INFO` of an sdist,
+  `package.json` of an npm tarball, `Cargo.toml` of a crate, and `Chart.yaml` of a Helm chart. All
+  of them must carry the same version, compared in PEP 440 for Python, and `--version`, if given,
+  too. An OCI image publisher with one platform takes the image archive; its version annotation
+  comes from the run.
+
+## Builds of a pull request
+
+The profile `pr` above publishes the image of a pull request under its version and moves the alias
+`pr123` to it. In CI, derive the version from the commit and publish:
+
+```console
+$ version=$(presswerk version describe --label pr123 HEAD)
+$ presswerk publish --impure -p pr --var pr=123 --version "$version" HEAD
+```
+
+The images come from the store paths of the flake, as for a release. A package whose version is
+part of its archive, such as an npm tarball, must carry that version, so build it with the version
+in a job before and hand it over with `--artifact`:
+
+```console
+$ presswerk publish --impure -p pr --var pr=123 \
+    --artifact npm.lib=./lib-1.3.0-pr123.1795962612.g0123abc.tgz \
+    HEAD
+```
+
+Give each pull request its own concurrency group in CI. Aliases only move forward, but between
+reading an alias and writing it, a concurrent run of the same pull request could still interleave.
+
+## Documentation of a pull request
+
+A profile can publish something the release does not publish at all, such as a container image of
+the documentation site that a preview server pulls by its alias:
+
+```nix title="flake.nix"
+presswerk.docs = presswerk.lib.mkRelease {
+  imports = [ release ];
+  impure = true;
+  publishers.github-release.default.enable = false;
+  publishers.oci-image.app.enable = false;
+  publishers.oci-image.docs = {
+    repository = "ghcr.io/owner/project-docs";
+    platforms."linux/amd64" = self.packages.x86_64-linux.docs-image;
+    aliases = [ "pr{var.pr}" ];
+    username.env = "GITHUB_ACTOR";
+    password.env = "GITHUB_TOKEN";
+  };
+};
+```
+
+```console
+$ presswerk publish --impure -p docs --var pr=123 \
+    --version "$(presswerk version describe --label pr123 HEAD)" HEAD
+```
+
+## Publish only the main branch
+
+A repository that never releases, but keeps `latest` at the newest build of its main branch, needs
+neither release commits nor tags. Its declaration is impure, so nothing can release it, and its OCI
+image publisher declares no tags, so it moves nothing but its aliases:
+
+```nix title="flake.nix"
+presswerk.default = presswerk.lib.mkRelease {
+  sourceRoot = self.outPath;
+  versionFiles.cargo.app = { };
+  analyzer.gitmoji.enable = true;
+  impure = true;
+  publishers.oci-image.app = {
+    repository = "ghcr.io/owner/project";
+    platforms."linux/amd64" = self.packages.x86_64-linux.image;
+    tags = [ ];
+    aliases = [ "latest" ];
+    username.env = "GITHUB_ACTOR";
+    password.env = "GITHUB_TOKEN";
+  };
+};
+```
+
+Run it for every push to the main branch:
+
+```console
+$ presswerk publish --impure --version "$(presswerk version describe --label main HEAD)" HEAD
+```
+
+`latest` moves to the newest build only: a build of an older commit that finishes later leaves it
+alone. Only a declaration with `impure = true` may declare an OCI image publisher without tags;
+every other one needs at least one tag with `{version}`.

@@ -182,6 +182,7 @@ in
           guide/adoption
           guide/ci-integration
           guide/github-actions
+          guide/impure-publication
           guide/model
           guide/nixci
           guide/recovery

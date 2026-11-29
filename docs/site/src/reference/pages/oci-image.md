@@ -86,9 +86,16 @@ tag or alias.
 Presswerk moves an alias only to a higher final version than the one it points to, as read from
 the version annotation of that index. This also keeps `{major}` and `{major}.{minor}` within
 their line: after `2.0.0`, a maintenance release `1.4.1` moves `1` and `1.4`, while `latest`
-stays at `2.0.0`. A pre-release moves no alias, and an alias that points to a manifest without a
-version annotation was pushed by something else and stays as well. An alias left alone is reported
-as `kept`.
+stays at `2.0.0`. A tagged pre-release moves no alias, and an alias that points to a manifest
+without a version annotation was pushed by something else and stays as well. An alias left alone is
+reported as `kept`.
+
+Under [`presswerk publish --impure`](/guide/impure-publication/), the pre-release moves the aliases
+of its profile by the same rule, so an older build that finishes after a newer one leaves the alias
+at the newer one. Aliases there may use the `{var.<key>}` placeholders filled by `--var`, such as
+`pr{var.pr}`, and must not use `{major}`, `{minor}`, or `{patch}`. A declaration with
+[`impure = true`](/reference/options/#impure) may set `tags = [ ]`, so the publisher pushes nothing
+but its aliases, such as `latest` for every build of the main branch.
 
 The one exception is the first release after [adopting a project](/guide/adoption/#oci-image-aliases): if
 its release commit trusts a predecessor, an alias without a version annotation moves when it points
