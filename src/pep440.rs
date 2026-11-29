@@ -1,0 +1,192 @@
+//! The PEP 440 spelling of SemVer versions, for Python version files and the Python publisher.
+//!
+//! There is no general conversion from SemVer to PEP 440, only from known forms. A release keeps
+//! its spelling, and a pre-release of exactly one known identifier and one number is spelled by a
+//! built-in table. Anything else fails, and so does build metadata, which would become a local
+//! version that PyPI refuses.
+
+use semver::{BuildMetadata, Prerelease, Version};
+use std::error::Error;
+use std::fmt;
+use std::str::FromStr;
+
+/// The PEP 440 spelling of `version`.
+///
+/// Releases stay as they are: `1.2.3`. Pre-releases of the exact forms `alpha.N` or `a.N`,
+/// `beta.N` or `b.N`, and `rc.N`, `c.N`, `pre.N`, or `preview.N` become `1.2.3aN`, `1.2.3bN`,
+/// and `1.2.3rcN`. Every other pre-release and any build metadata is an error.
+pub fn to_pep440(version: &Version) -> Result<String, Pep440Error> {
+    if version.build != BuildMetadata::EMPTY {
+        return Err(Pep440Error::BuildMetadata(version.clone()));
+    }
+    let release = format!("{}.{}.{}", version.major, version.minor, version.patch);
+    if version.pre == Prerelease::EMPTY {
+        return Ok(release);
+    }
+    let unsupported = || Pep440Error::UnsupportedPrerelease(version.clone());
+    let (identifier, number) = version
+        .pre
+        .as_str()
+        .split_once('.')
+        .ok_or_else(unsupported)?;
+    let kind = match identifier {
+        "alpha" | "a" => "a",
+        "beta" | "b" => "b",
+        "rc" | "c" | "pre" | "preview" => "rc",
+        _ => return Err(unsupported()),
+    };
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(unsupported());
+    }
+    let number: u64 = number.parse().map_err(|_| unsupported())?;
+    Ok(format!("{release}{kind}{number}"))
+}
+
+/// The normalized form of the PEP 440 version `version`, validated with `uv-pep440`.
+///
+/// A local version (`+…`) is an error, because PyPI refuses it.
+pub fn normalize(version: &str) -> Result<String, Pep440Error> {
+    let parsed = parse(version)?;
+    Ok(parsed.to_string())
+}
+
+/// Whether the PEP 440 version `pep440` is the same version as the SemVer version `version`,
+/// by PEP 440 comparison, so that `1.2.3rc1`, `1.2.3-rc.1`, and `1.2.3.0rc1` all equal SemVer
+/// `1.2.3-rc.1`. It is `false` when either side is invalid or `version` has no PEP 440 spelling.
+pub fn same_version(pep440: &str, version: &Version) -> bool {
+    let Ok(spelled) = to_pep440(version) else {
+        return false;
+    };
+    match (parse(pep440), parse(&spelled)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
+
+fn parse(version: &str) -> Result<uv_pep440::Version, Pep440Error> {
+    let parsed = uv_pep440::Version::from_str(version).map_err(|source| Pep440Error::Invalid {
+        version: version.to_owned(),
+        message: source.to_string(),
+    })?;
+    if parsed.is_local() {
+        return Err(Pep440Error::Local(version.to_owned()));
+    }
+    Ok(parsed)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pep440Error {
+    /// A pre-release outside the built-in table.
+    UnsupportedPrerelease(Version),
+    /// SemVer build metadata, which would become a local version.
+    BuildMetadata(Version),
+    /// A string that is no PEP 440 version.
+    Invalid { version: String, message: String },
+    /// A PEP 440 local version.
+    Local(String),
+}
+
+impl fmt::Display for Pep440Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedPrerelease(version) => write!(
+                formatter,
+                "version {version} has no PEP 440 spelling; only pre-releases of the forms \
+                 alpha.N, a.N, beta.N, b.N, rc.N, c.N, pre.N, and preview.N have one"
+            ),
+            Self::BuildMetadata(version) => write!(
+                formatter,
+                "version {version} has build metadata, which PEP 440 can only spell as a local \
+                 version that package indexes refuse"
+            ),
+            Self::Invalid { version, message } => {
+                write!(formatter, "{version:?} is no PEP 440 version: {message}")
+            }
+            Self::Local(version) => write!(
+                formatter,
+                "{version:?} is a PEP 440 local version, which package indexes refuse"
+            ),
+        }
+    }
+}
+
+impl Error for Pep440Error {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn semver(version: &str) -> Version {
+        Version::parse(version).unwrap()
+    }
+
+    #[test]
+    fn releases_keep_their_spelling() {
+        assert_eq!(to_pep440(&semver("1.2.3")).unwrap(), "1.2.3");
+    }
+
+    #[test]
+    fn known_prereleases_follow_the_table() {
+        for (version, expected) in [
+            ("1.2.3-alpha.1", "1.2.3a1"),
+            ("1.2.3-a.2", "1.2.3a2"),
+            ("1.2.3-beta.0", "1.2.3b0"),
+            ("1.2.3-b.10", "1.2.3b10"),
+            ("1.2.3-rc.1", "1.2.3rc1"),
+            ("1.2.3-c.3", "1.2.3rc3"),
+            ("1.2.3-pre.4", "1.2.3rc4"),
+            ("1.2.3-preview.5", "1.2.3rc5"),
+        ] {
+            assert_eq!(to_pep440(&semver(version)).unwrap(), expected, "{version}");
+        }
+    }
+
+    #[test]
+    fn other_prereleases_fail() {
+        for version in [
+            "1.2.3-rc",
+            "1.2.3-rc.1.2",
+            "1.2.3-rc.x",
+            "1.2.3-dev.1",
+            "1.2.3-RC.1",
+            "1.2.3-pr123.1",
+            "1.2.3-0.1",
+        ] {
+            assert_eq!(
+                to_pep440(&semver(version)),
+                Err(Pep440Error::UnsupportedPrerelease(semver(version))),
+                "{version}"
+            );
+        }
+    }
+
+    #[test]
+    fn build_metadata_fails() {
+        assert!(matches!(
+            to_pep440(&semver("1.2.3+abc")),
+            Err(Pep440Error::BuildMetadata(_))
+        ));
+    }
+
+    #[test]
+    fn normalize_validates() {
+        assert_eq!(normalize("1.2.3-RC.1").unwrap(), "1.2.3rc1");
+        assert_eq!(normalize("1.2.3.dev42").unwrap(), "1.2.3.dev42");
+        assert!(matches!(
+            normalize("1.2.3+local"),
+            Err(Pep440Error::Local(_))
+        ));
+        assert!(matches!(normalize("one"), Err(Pep440Error::Invalid { .. })));
+    }
+
+    #[test]
+    fn same_version_compares_by_pep440() {
+        assert!(same_version("1.2.3rc1", &semver("1.2.3-rc.1")));
+        assert!(same_version("1.2.3-rc.1", &semver("1.2.3-rc.1")));
+        assert!(same_version("1.2.3", &semver("1.2.3")));
+        assert!(!same_version("1.2.3rc2", &semver("1.2.3-rc.1")));
+        assert!(!same_version("1.2.3", &semver("1.2.3-rc.1")));
+        assert!(!same_version("1.2.3.dev1", &semver("1.2.3-dev.1")));
+        assert!(!same_version("1.2.3+local", &semver("1.2.3")));
+    }
+}
