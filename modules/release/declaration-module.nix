@@ -27,7 +27,7 @@
       spellingOption = mkOption {
         type = types.enum [ "semver" "pep440" ];
         default = "semver";
-        description = "How the file spells the version: `semver` writes it as it is, such as `1.2.3-rc.1`; `pep440` writes the PEP 440 spelling for Python packaging, such as `1.2.3rc1`. PEP 440 spells only releases and the pre-releases `alpha.N`, `beta.N`, and `rc.N`, with the aliases `a.N`, `b.N`, `c.N`, `pre.N`, and `preview.N`; prepare fails for any other version.";
+        description = "How the file spells the version: `semver` writes it as it is, such as `1.2.3-rc.1`; `pep440` writes the PEP 440 spelling for Python packaging, such as `1.2.3rc1`. PEP 440 spells only releases and the pre-releases `alpha.N`, `beta.N`, and `rc.N`; prepare fails for any other version.";
       };
       # The SemVer version that a version file spelled in PEP 440 carries, as the CLI reads it: the
       # normalized spelling of a release or of an `a`, `b`, or `rc` pre-release.
@@ -45,8 +45,8 @@
       # The PEP 440 spelling of a SemVer version, as the CLI writes it, or null if it has none.
       semverToPep440 = version:
         let
-          parts = builtins.match "([0-9]+\\.[0-9]+\\.[0-9]+)(-(alpha|a|beta|b|rc|c|pre|preview)\\.(0|[1-9][0-9]*))?" version;
-          kind = { alpha = "a"; a = "a"; beta = "b"; b = "b"; rc = "rc"; c = "rc"; pre = "rc"; preview = "rc"; };
+          parts = builtins.match "([0-9]+\\.[0-9]+\\.[0-9]+)(-(alpha|beta|rc)\\.(0|[1-9][0-9]*))?" version;
+          kind = { alpha = "a"; beta = "b"; rc = "rc"; };
         in
         if parts == null then null
         else if builtins.elemAt parts 1 == null then builtins.elemAt parts 0
@@ -796,9 +796,8 @@
           }
         ];
 
-        # Files spelled in PEP 440 define the version only when no file spells it in SemVer,
-        # because SemVer keeps the exact spelling, such as `c.1` for `rc1`. The assertions above
-        # check them against the version either way.
+        # Files spelled in PEP 440 define the version only when no file spells it in SemVer; the
+        # assertions above check them against the version either way.
         version = lib.mkMerge (
           map (file: lib.mkDefinition { inherit (file) file value; }) semverVersionFiles
           ++ lib.optionals (semverVersionFiles == [ ]) (map
