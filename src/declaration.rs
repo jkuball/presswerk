@@ -54,13 +54,10 @@ pub enum Purity {
         variables: BTreeMap<String, String>,
     },
     /// Reads any declaration, an impure-only one too, for commands that never publish, such as
-    /// `version describe`. Every `{var.<key>}` placeholder stands for a neutral sample value, so
-    /// the publishers still validate.
+    /// `version describe`. The publishers stay as declared, placeholders included, and are not
+    /// validated, since no value of a placeholder is known.
     Inspect,
 }
-
-/// What a placeholder stands for under [`Purity::Inspect`].
-const INSPECTED_VARIABLE: &str = "0";
 
 /// The placeholder prefix of a variable, as in `{var.pr}`.
 const VARIABLE_PREFIX: &str = "{var.";
@@ -99,7 +96,9 @@ impl ReleaseDeclaration {
         if impure_only && *purity == Purity::Pure {
             return Err(DeclarationError::ImpureOnly);
         }
-        if let Some(publishers) = value.get_mut("publishers") {
+        if *purity != Purity::Inspect
+            && let Some(publishers) = value.get_mut("publishers")
+        {
             substitute_variables(publishers, purity)?;
         }
 
@@ -111,11 +110,21 @@ impl ReleaseDeclaration {
             }
         })?;
         declaration.publishers.set_impure_only(declaration.impure);
-        declaration.validate()?;
+        if *purity == Purity::Inspect {
+            declaration.validate_release()?;
+        } else {
+            declaration.validate()?;
+        }
         Ok(declaration)
     }
 
     pub fn validate(&self) -> Result<(), DeclarationError> {
+        self.validate_release()?;
+        self.publishers.nodes().map(|_| ())
+    }
+
+    /// Validates everything but the publishers.
+    fn validate_release(&self) -> Result<(), DeclarationError> {
         if i64::from(self.schema_version) != SCHEMA_VERSION {
             return Err(DeclarationError::UnsupportedSchemaVersion(i64::from(
                 self.schema_version,
@@ -152,8 +161,7 @@ impl ReleaseDeclaration {
                 }]
             }),
         )?;
-
-        self.publishers.nodes().map(|_| ())
+        Ok(())
     }
 }
 
@@ -601,15 +609,7 @@ fn substitute_variables(publishers: &mut Value, purity: &Purity) -> Result<(), D
     let variables = match purity {
         Purity::Pure => &empty,
         Purity::Impure { variables } => variables,
-        Purity::Inspect => {
-            return substitute_in(
-                publishers,
-                "publishers",
-                &empty,
-                purity,
-                &mut HashSet::new(),
-            );
-        }
+        Purity::Inspect => return Ok(()),
     };
     let mut used = HashSet::new();
     substitute_in(publishers, "publishers", variables, purity, &mut used)?;
@@ -644,11 +644,6 @@ fn substitute_in<'a>(
                     )));
                 };
                 let key = &after[..end];
-                if *purity == Purity::Inspect {
-                    rendered.push_str(INSPECTED_VARIABLE);
-                    rest = &after[end + 1..];
-                    continue;
-                }
                 let Some((key, value)) = variables.get_key_value(key) else {
                     return Err(DeclarationError::Invalid(match purity {
                         Purity::Pure | Purity::Inspect => format!(
@@ -882,11 +877,39 @@ mod tests {
 
     #[test]
     fn inspection_reads_every_declaration_without_values() {
-        let json = with_image(json!({ "tags": [], "aliases": ["pr{var.pr}"] }), true);
+        // Two aliases that differ only by their values, and an npm dist-tag that is one.
+        let json = declaration(|value| {
+            value["impure"] = json!(true);
+            value["publishers"] = json!({
+                "oci-image": { "image": claimed(json!({
+                    "repository": "ghcr.io/owner/project",
+                    "platforms": {
+                        "linux/amd64": "/nix/store/00000000000000000000000000000000-image.tar.gz"
+                    },
+                    "tags": [],
+                    "aliases": ["pr{var.a}", "pr{var.b}"],
+                    "username": { "env": "REGISTRY_USERNAME" },
+                    "password": { "env": "REGISTRY_TOKEN" }
+                })) },
+                "npm": { "lib": {
+                    "name": "@owner/lib",
+                    "package": "/nix/store/00000000000000000000000000000000-lib.tgz",
+                    "registry": "https://registry.npmjs.org/",
+                    "access": "public",
+                    "tag": "{var.channel}",
+                    "aliases": [],
+                    "token": { "env": "NPM_TOKEN" }
+                } }
+            });
+        });
         let declaration = ReleaseDeclaration::from_json_with(&json, &Purity::Inspect).unwrap();
         assert!(declaration.impure);
+        // The publishers stay as declared.
         let image = declaration.publishers.get("oci-image", "image").unwrap();
-        assert_eq!(image["aliases"], json!(["pr0"]));
+        assert_eq!(image["aliases"], json!(["pr{var.a}", "pr{var.b}"]));
+        // The same declaration publishes with values.
+        let variables = [("a", "1"), ("b", "2"), ("channel", "preview")];
+        ReleaseDeclaration::from_json_with(&json, &impure(&variables)).unwrap();
     }
 
     #[test]
