@@ -6,8 +6,8 @@
   `1.4.0rc1` for Python packaging.
 - ✨ Python publishers now publish `alpha`, `beta`, and `rc` pre-releases in their PEP 440
   spelling, such as `1.4.0rc1`, and fail for any other pre-release.
-- ✨ npm publishers now upload a pre-release with its first pre-release identifier as the
-  dist-tag, such as `rc`, and never with `latest`.
+- ✨ npm publishers no longer need a `tag`: without one, final versions take `latest` and
+  pre-releases their first identifier, such as `rc`, and a pre-release never takes `latest`.
 
 ## [0.23.2] - 2026-11-25
 

@@ -63,8 +63,10 @@ pub struct NpmDeclaration {
     /// The registry's base URL, such as `https://registry.npmjs.org`.
     pub registry: String,
     pub access: Access,
-    /// The dist-tag sent with the upload; never moved afterwards.
-    pub tag: String,
+    /// The dist-tag sent with the upload of every version; never moved afterwards. Without it,
+    /// final versions are uploaded with `latest` and pre-releases with their first identifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
     /// Dist-tag templates that move to a higher final version, such as `latest`.
     #[serde(default)]
     pub aliases: Vec<String>,
@@ -191,15 +193,17 @@ impl NpmDeclaration {
             ));
         }
         registry_url(&self.registry)?;
-        if looks_like_version(&self.tag) {
-            return Err(version_like_error("tag", &self.tag));
+        if let Some(tag) = &self.tag
+            && looks_like_version(tag)
+        {
+            return Err(version_like_error("tag", tag));
         }
         if let Some(alias) = alias::single_version_template(&self.aliases) {
             return Err(format!(
                 "npm alias {alias:?} must not contain {{version}}, which names a single version; the release's own dist-tag is tag"
             ));
         }
-        render_aliases(&self.tag, &self.aliases, &Version::new(1, 2, 3))?;
+        render_aliases(self.final_tag(), &self.aliases, &Version::new(1, 2, 3))?;
         self.authentication_shape()
     }
 
@@ -838,13 +842,29 @@ impl Publisher for Npm {
     }
 }
 
-/// The dist-tag that `version` is uploaded with: `tag` for a final version, and the first
-/// pre-release identifier for a pre-release, such as `rc` for `1.4.0-rc.1`, so that a pre-release
-/// never takes `latest` or the tag of the final versions. An identifier that npm would refuse, or
-/// that is `latest` or one of the aliases, fails.
+impl NpmDeclaration {
+    /// The dist-tag that final versions are uploaded with: `tag`, or `latest` without it.
+    #[must_use]
+    pub fn final_tag(&self) -> &str {
+        self.tag.as_deref().unwrap_or("latest")
+    }
+}
+
+/// The dist-tag that `version` is uploaded with. A declared `tag` is used for every version, but
+/// a pre-release never takes `latest`. Without `tag`, a final version takes `latest` and a
+/// pre-release its first pre-release identifier, such as `rc` for `1.4.0-rc.1`; an identifier
+/// that npm would refuse, or that is `latest` or one of the aliases, fails.
 pub fn upload_tag(declaration: &NpmDeclaration, version: &Version) -> Result<String, String> {
     if version.pre.is_empty() {
-        return Ok(declaration.tag.clone());
+        return Ok(declaration.final_tag().to_owned());
+    }
+    if let Some(tag) = &declaration.tag {
+        if tag == "latest" {
+            return Err(format!(
+                "npm cannot upload pre-release {version} with its tag \"latest\"; latest only follows final versions, so leave tag unset or declare another one"
+            ));
+        }
+        return Ok(tag.clone());
     }
     let identifier = version.pre.as_str().split('.').next().unwrap_or_default();
     if identifier == "latest" {
@@ -858,7 +878,7 @@ pub fn upload_tag(declaration: &NpmDeclaration, version: &Version) -> Result<Str
             version_like_error("dist-tag", identifier)
         ));
     }
-    let aliases = render_aliases(&declaration.tag, &declaration.aliases, version)?;
+    let aliases = render_aliases(declaration.final_tag(), &declaration.aliases, version)?;
     if aliases.iter().any(|alias| alias == identifier) {
         return Err(format!(
             "npm cannot upload pre-release {version} with the dist-tag {identifier:?}, its first pre-release identifier, because it is also an alias"
@@ -870,7 +890,7 @@ pub fn upload_tag(declaration: &NpmDeclaration, version: &Version) -> Result<Str
 /// What a release of `version` writes: the version, the dist-tag it is uploaded with, and the
 /// aliases.
 fn describe(declaration: &NpmDeclaration, version: &Version) -> Result<Description, String> {
-    let aliases = render_aliases(&declaration.tag, &declaration.aliases, version)?;
+    let aliases = render_aliases(declaration.final_tag(), &declaration.aliases, version)?;
     let tag = upload_tag(declaration, version)?;
     Ok(Description {
         target: format!(
@@ -1043,8 +1063,12 @@ impl NpmPublisher {
         dist_tags: &BTreeMap<String, String>,
         version: &Version,
     ) -> Result<Vec<(String, Position)>, PublicationError> {
-        let aliases = render_aliases(&self.declaration.tag, &self.declaration.aliases, version)
-            .map_err(PublicationError::new)?;
+        let aliases = render_aliases(
+            self.declaration.final_tag(),
+            &self.declaration.aliases,
+            version,
+        )
+        .map_err(PublicationError::new)?;
         Ok(aliases
             .into_iter()
             .map(|alias| {
@@ -1116,8 +1140,12 @@ impl NpmPublisher {
     fn move_aliases(&self, release: &Release) -> Vec<ArtifactStep> {
         let version = &release.version;
         let name = &self.declaration.name;
-        let aliases = render_aliases(&self.declaration.tag, &self.declaration.aliases, version)
-            .unwrap_or_default();
+        let aliases = render_aliases(
+            self.declaration.final_tag(),
+            &self.declaration.aliases,
+            version,
+        )
+        .unwrap_or_default();
         aliases
             .into_iter()
             .map(|alias| {
