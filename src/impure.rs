@@ -8,7 +8,6 @@
 //! SemVer pre-release, so it can never take a name a release needs.
 
 use crate::declaration::Purity;
-use crate::describe;
 use crate::evaluation::ReleaseDeclarationEvaluator;
 use crate::pep440;
 use crate::publication::{
@@ -297,7 +296,7 @@ pub fn resolve_version(
     };
     for artifact in artifacts {
         if let EmbeddedVersion::Pep440(text) = &artifact.version
-            && !same_pep440_version(text, &version)
+            && !pep440::same_version(text, &version)
         {
             return Err(PublicationError::new(format!(
                 "{} carries version {text}, which is not {version} from {from} in PEP 440",
@@ -311,19 +310,6 @@ pub fn resolve_version(
         )));
     }
     Ok(version)
-}
-
-/// Whether the PEP 440 version `pep440` is `version`: by the built-in spelling of releases and
-/// known pre-releases, or by the spelling of a version that `presswerk version describe` derives
-/// from a commit.
-fn same_pep440_version(pep440: &str, version: &Version) -> bool {
-    pep440::same_version(pep440, version)
-        || describe::pep440_spelling(version).is_some_and(|spelled| {
-            matches!(
-                (pep440::normalize(pep440), pep440::normalize(&spelled)),
-                (Ok(left), Ok(right)) if left == right
-            )
-        })
 }
 
 #[cfg(test)]
@@ -398,10 +384,6 @@ mod tests {
         let sha = "0123abc".to_owned() + &"0".repeat(33);
         let version = Version::parse(&format!("1.2.4-pr123.1795962612.g{sha}")).unwrap();
         // 0x0123abc = 1194684.
-        assert_eq!(
-            describe::pep440_spelling(&version).as_deref(),
-            Some("1.2.4.dev1795962612001194684")
-        );
         resolve_version(
             Some(&version),
             &[pep440("lib.whl", "1.2.4.dev1795962612001194684")],
@@ -414,14 +396,6 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("which is not"), "{error}");
-        let upper = format!("1.2.4-pr123.1795962612.g{}", sha.to_uppercase());
-        for other in ["1.2.4-pr123.1", "1.2.4-pr.x.gabc", "1.2.4-rc.1", &upper] {
-            assert_eq!(
-                describe::pep440_spelling(&Version::parse(other).unwrap()),
-                None,
-                "{other}"
-            );
-        }
     }
 
     #[test]
