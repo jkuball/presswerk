@@ -100,6 +100,12 @@ it gets commit-derived notes alone. The
 text does not cause a release by itself, the commit analysis decides. `presswerk plan` shows it in
 the notes preview.
 
+In a [pre-release series](/guide/model/#pre-releases), the text stays with the release it was
+prepared with. The final release's section covers the commits of the whole series, but its
+`unreleased` text is only what is under the heading when the final release is prepared. A template
+that renders only `{{ unreleased }}` can therefore produce empty notes for a final release prepared
+right after a pre-release.
+
 ## Template
 
 [`changelog.template`](/reference/options/#changelog.template) is a MiniJinja string. Its default is

@@ -132,17 +132,22 @@ base. The resulting version is the higher of the series' current target (`1.4.0`
 analysis requires from the series base (`1.3.0`). A breaking change that lands after `rc.2`
 therefore leads to `2.0.0-rc.1` or `2.0.0`, never to `1.4.0`.
 
-The identifiers are `alpha`, `beta`, and `rc`, and a series moves through them only forward:
+`--pre` takes the identifiers `alpha`, `beta`, and `rc`, and moves through them only forward:
 `prepare --pre beta` on `1.4.0-alpha.3` prepares `1.4.0-beta.1`, while going back from `rc` to
 `beta` or `alpha`, or from `beta` to `alpha`, fails. Moving on to a later identifier, like the
 promotion to the final release, needs no new commit. Another pre-release with the same identifier
 needs a release-worthy commit since the previous one, so running `prepare --pre rc` on every push
-prepares a candidate only when something changed.
+prepares a candidate only when something changed. These limits apply only to what `--pre`
+prepares: `publish` accepts any valid SemVer successor, and `prepare` without `--pre` promotes any
+pre-release, such as a hand-made `1.4.0-preview.1`, to its final version.
 
 Each pre-release gets its own changelog section with the commits since the previous release. The
 final release gets a section over the whole series since the series base, above the pre-release
-sections, which stay in the changelog. Publishers mark pre-releases as such: the GitHub Release is
-a pre-release and never the latest one, and no OCI alias moves to a pre-release.
+sections, which stay in the changelog. Only the notes generated from commits cover the whole series:
+hand-written [unreleased notes](/reference/changelog/#unreleased-notes) stay with the release they
+were prepared with, and the final release gets only what is under the unreleased heading when it is
+prepared. Publishers mark pre-releases as such: the GitHub Release is a pre-release and never the
+latest one, and no OCI alias moves to a pre-release.
 
 Pre-releases on separate branches would leave the release branch's committed version behind, so
 the next release there would propose the same version again. Prepare them on the release branch
