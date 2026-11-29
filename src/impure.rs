@@ -327,7 +327,8 @@ fn same_pep440_version(pep440: &str, version: &Version) -> bool {
 
 /// The PEP 440 spelling of a version in the form of `presswerk version describe`,
 /// `<base>-<label>.<seconds>.g<sha>`: `<base>.dev<N>`, where `N` is the commit seconds × 10⁹ plus
-/// the first seven hex digits of the SHA. `None` for any other version.
+/// the first seven hex digits of the SHA. `None` for any other version. It follows
+/// `describe::pep440_spelling` of `version describe` (#176), which replaces it once merged.
 fn describe_pep440(version: &Version) -> Option<String> {
     if !version.build.is_empty() {
         return None;
@@ -340,11 +341,13 @@ fn describe_pep440(version: &Version) -> Option<String> {
     if label.is_empty()
         || !seconds.bytes().all(|byte| byte.is_ascii_digit())
         || !matches!(sha.len(), 40 | 64)
-        || !sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !sha
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     {
         return None;
     }
-    let seconds: u128 = seconds.parse().ok()?;
+    let seconds: u128 = seconds.parse().ok().filter(|seconds| *seconds > 0)?;
     let prefix = u128::from_str_radix(&sha[..7], 16).ok()?;
     let dev = seconds.checked_mul(1_000_000_000)?.checked_add(prefix)?;
     Some(format!(
@@ -441,7 +444,8 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("which is not"), "{error}");
-        for other in ["1.2.4-pr123.1", "1.2.4-pr.x.gabc", "1.2.4-rc.1"] {
+        let upper = format!("1.2.4-pr123.1795962612.g{}", sha.to_uppercase());
+        for other in ["1.2.4-pr123.1", "1.2.4-pr.x.gabc", "1.2.4-rc.1", &upper] {
             assert_eq!(
                 describe_pep440(&Version::parse(other).unwrap()),
                 None,
