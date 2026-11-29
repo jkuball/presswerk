@@ -612,7 +612,7 @@ fn substitute_variables(publishers: &mut Value, purity: &Purity) -> Result<(), D
         Purity::Inspect => return Ok(()),
     };
     let mut used = HashSet::new();
-    substitute_in(publishers, "publishers", variables, purity, &mut used)?;
+    substitute_in(publishers, &mut Vec::new(), variables, purity, &mut used)?;
     if let Some(unused) = variables.keys().find(|key| !used.contains(key.as_str())) {
         return Err(DeclarationError::Invalid(format!(
             "--var {unused} has no {{var.{unused}}} placeholder in the publishers of the declaration"
@@ -621,9 +621,37 @@ fn substitute_variables(publishers: &mut Value, purity: &Purity) -> Result<(), D
     Ok(())
 }
 
+/// One step from `publishers` to a value: an object key or an array position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Step {
+    Key(String),
+    Index(usize),
+}
+
+/// The path of a value for diagnostics, such as `publishers.npm."docs.site".tag`.
+fn display_path(steps: &[Step]) -> String {
+    let mut path = "publishers".to_owned();
+    for step in steps {
+        match step {
+            Step::Key(key)
+                if !key.is_empty()
+                    && key.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
+                    }) =>
+            {
+                path.push('.');
+                path.push_str(key);
+            }
+            Step::Key(key) => path.push_str(&format!(".{key:?}")),
+            Step::Index(index) => path.push_str(&format!("[{index}]")),
+        }
+    }
+    path
+}
+
 fn substitute_in<'a>(
     value: &mut Value,
-    path: &str,
+    steps: &mut Vec<Step>,
     variables: &'a BTreeMap<String, String>,
     purity: &Purity,
     used: &mut HashSet<&'a str>,
@@ -633,7 +661,8 @@ fn substitute_in<'a>(
             if !text.contains(VARIABLE_PREFIX) {
                 return Ok(());
             }
-            if !takes_variables(path) {
+            let path = display_path(steps);
+            if !takes_variables(steps) {
                 return Err(DeclarationError::Invalid(format!(
                     "{path} uses a {{var.<key>}} placeholder, which only OCI image tags and aliases, npm tag and aliases, and claims take"
                 )));
@@ -668,12 +697,16 @@ fn substitute_in<'a>(
         }
         Value::Array(items) => {
             for (index, item) in items.iter_mut().enumerate() {
-                substitute_in(item, &format!("{path}[{index}]"), variables, purity, used)?;
+                steps.push(Step::Index(index));
+                substitute_in(item, steps, variables, purity, used)?;
+                steps.pop();
             }
         }
         Value::Object(object) => {
             for (key, item) in object.iter_mut() {
-                substitute_in(item, &format!("{path}.{key}"), variables, purity, used)?;
+                steps.push(Step::Key(key.clone()));
+                substitute_in(item, steps, variables, purity, used)?;
+                steps.pop();
             }
         }
         Value::Null | Value::Bool(_) | Value::Number(_) => {}
@@ -681,17 +714,26 @@ fn substitute_in<'a>(
     Ok(())
 }
 
-/// Whether the publisher field at `path`, such as `publishers.oci-image.app.aliases[0]`, may hold
-/// a `{var.<key>}` placeholder: only names that move with a build, never a registry, a
-/// credential, or a path.
-fn takes_variables(path: &str) -> bool {
-    static FIELDS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
-            r"^publishers\.(?:(?:oci-image|oci)\.[^.]+\.(?:tags|aliases)\[\d+\]|npm\.[^.]+\.(?:tag|aliases\[\d+\])|[^.]+\.[^.]+\.claims\[\d+\]\.key)$",
-        )
-        .expect("the field pattern is valid")
-    });
-    FIELDS.is_match(path)
+/// Whether the publisher field at `steps` below `publishers`, such as the first alias of
+/// `oci-image.app`, may hold a `{var.<key>}` placeholder: only names that move with a build, never
+/// a registry, a credential, or a path. Publisher names may contain any character.
+fn takes_variables(steps: &[Step]) -> bool {
+    let [Step::Key(kind), Step::Key(_name), rest @ ..] = steps else {
+        return false;
+    };
+    let field = |name: &str| matches!(rest.first(), Some(Step::Key(key)) if key == name);
+    match &rest[1.min(rest.len())..] {
+        // A list entry, such as `aliases[0]`.
+        [Step::Index(_)] => {
+            ((kind == "oci-image" || kind == "oci") && (field("tags") || field("aliases")))
+                || (kind == "npm" && field("aliases"))
+        }
+        // The key of a claim, such as `claims[0].key`.
+        [Step::Index(_), Step::Key(key)] => field("claims") && key == "key",
+        // A plain field, such as npm's `tag`.
+        [] => kind == "npm" && field("tag"),
+        _ => false,
+    }
 }
 
 pub(crate) fn strip_variation_selectors(value: &str) -> String {
@@ -895,26 +937,63 @@ mod tests {
 
     #[test]
     fn only_names_that_move_with_a_build_take_variables() {
-        for path in [
-            "publishers.oci-image.app.tags[0]",
-            "publishers.oci-image.app.aliases[1]",
-            "publishers.npm.lib.tag",
-            "publishers.npm.lib.aliases[0]",
-            "publishers.cargo.lib.claims[0].key",
-        ] {
-            assert!(takes_variables(path), "{path}");
+        use Step::{Index, Key};
+        let key = |text: &str| Key(text.to_owned());
+        // Publisher names may contain dots.
+        for name in ["app", "docs.site"] {
+            for steps in [
+                vec![key("oci-image"), key(name), key("tags"), Index(0)],
+                vec![key("oci-image"), key(name), key("aliases"), Index(1)],
+                vec![key("npm"), key(name), key("tag")],
+                vec![key("npm"), key(name), key("aliases"), Index(0)],
+                vec![key("cargo"), key(name), key("claims"), Index(0), key("key")],
+            ] {
+                assert!(takes_variables(&steps), "{steps:?}");
+            }
+            for steps in [
+                vec![key("oci-image"), key(name), key("repository")],
+                vec![
+                    key("oci-image"),
+                    key(name),
+                    key("platforms"),
+                    key("linux/amd64"),
+                ],
+                vec![key("oci-image"), key(name), key("password"), key("env")],
+                vec![key("npm"), key(name), key("registry")],
+                vec![key("npm"), key(name), key("package")],
+                vec![key("npm"), key(name), key("tag"), Index(0)],
+                vec![
+                    key("cargo"),
+                    key(name),
+                    key("claims"),
+                    Index(0),
+                    key("destination"),
+                ],
+                vec![key("github-release"), key(name), key("body")],
+                vec![key("oci-image"), key(name), key("tags")],
+            ] {
+                assert!(!takes_variables(&steps), "{steps:?}");
+            }
         }
-        for path in [
-            "publishers.oci-image.app.repository",
-            "publishers.oci-image.app.platforms.linux/amd64",
-            "publishers.oci-image.app.password.env",
-            "publishers.npm.lib.registry",
-            "publishers.npm.lib.package",
-            "publishers.cargo.lib.claims[0].destination",
-            "publishers.github-release.default.body",
-        ] {
-            assert!(!takes_variables(path), "{path}");
-        }
+        // A dotted instance takes placeholders end to end.
+        let mut dotted: Value =
+            serde_json::from_str(&with_image(json!({ "aliases": ["pr{var.pr}"] }), false)).unwrap();
+        let image = dotted["publishers"]["oci-image"]["image"].take();
+        dotted["publishers"]["oci-image"] = json!({ "docs.site": image });
+        let declaration =
+            ReleaseDeclaration::from_json_with(&dotted.to_string(), &impure(&[("pr", "7")]))
+                .unwrap();
+        assert_eq!(
+            declaration
+                .publishers
+                .get("oci-image", "docs.site")
+                .unwrap()["aliases"],
+            json!(["pr7"])
+        );
+        assert_eq!(
+            display_path(&[key("npm"), key("docs.site"), key("tag")]),
+            "publishers.npm.\"docs.site\".tag"
+        );
         let json = with_image(json!({ "repository": "ghcr.io/owner/{var.pr}" }), false);
         let error = ReleaseDeclaration::from_json_with(&json, &impure(&[("pr", "1")]))
             .unwrap_err()
