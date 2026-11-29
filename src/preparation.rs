@@ -3,7 +3,10 @@ use crate::analysis::{
 };
 use crate::declaration::{Publishers, ReleaseDeclaration, Tag};
 use crate::evaluation::{EvaluatedReleaseDeclaration, evaluate_release_declaration};
-use crate::publication::{Release, VerifiedPredecessor, short_oid, verify_head_predecessor};
+use crate::prerelease::{PreReleaseIdentifier, next_release_version};
+use crate::publication::{
+    Release, VerifiedPredecessor, final_base, short_oid, verify_head_predecessor,
+};
 use crate::publishers::{Context as PublisherContext, Description, Session, Warning, WarningLevel};
 use crate::release_commit::{
     ReleaseFile, TrustedPredecessor, create_release_commit, release_subject,
@@ -30,7 +33,13 @@ pub struct ReleasePlan {
     pub commit: Oid,
     pub current_version: Version,
     pub previous_release: Option<VerifiedPredecessor>,
+    /// The last final release below the pre-release series that `HEAD` is in, if it is in one.
+    pub series_base: Option<SeriesBase>,
+    /// The commits of the notes: since the previous release for a pre-release, and since the last
+    /// final release for a final release.
     pub analysis: Analysis,
+    /// The identifier of `--pre`, or `None` for a final release.
+    pub pre: Option<PreReleaseIdentifier>,
     pub next_version: Option<Version>,
     /// The tag that `publish` creates for the next version.
     pub next_tag: Option<String>,
@@ -51,6 +60,14 @@ pub struct ReleasePlan {
     pub warnings: Vec<Warning>,
 }
 
+/// The last final release below a pre-release series.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeriesBase {
+    pub version: Version,
+    pub tag: String,
+    pub commit: Oid,
+}
+
 impl ReleasePlan {
     /// The previous release if it is a release commit whose tag is not published yet.
     #[must_use]
@@ -67,11 +84,13 @@ pub fn build_head_release_plan(
     repository_path: impl AsRef<Path>,
     analyzer: &dyn Analyzer,
     trusted_predecessor: Option<TrustedPredecessor>,
+    pre: Option<PreReleaseIdentifier>,
 ) -> Result<ReleasePlan> {
     build_head_plan(
         repository_path.as_ref(),
         analyzer,
         trusted_predecessor,
+        pre,
         false,
     )
 }
@@ -83,11 +102,13 @@ pub fn build_head_preparation_plan(
     repository_path: impl AsRef<Path>,
     analyzer: &dyn Analyzer,
     trusted_predecessor: Option<TrustedPredecessor>,
+    pre: Option<PreReleaseIdentifier>,
 ) -> Result<ReleasePlan> {
     build_head_plan(
         repository_path.as_ref(),
         analyzer,
         trusted_predecessor,
+        pre,
         true,
     )
 }
@@ -96,6 +117,7 @@ fn build_head_plan(
     repository_path: &Path,
     analyzer: &dyn Analyzer,
     trusted_predecessor: Option<TrustedPredecessor>,
+    pre: Option<PreReleaseIdentifier>,
     refuse_pending_base: bool,
 ) -> Result<ReleasePlan> {
     let evaluated = evaluate_release_declaration(repository_path, "HEAD")?;
@@ -108,11 +130,12 @@ fn build_head_plan(
         resolve_trusted_predecessor(&evaluated, trusted_predecessor)?;
     let mut trust_warning = None;
     let date = time::OffsetDateTime::now_utc().date().to_string();
-    let mut plan = build_release_plan(
+    let mut plan = build_release_plan_with_pre(
         repository_path,
         evaluated,
         analyzer,
         &date,
+        pre,
         |candidate, previous_version, declaration| {
             let verified = verify_head_predecessor(
                 repository_path,
@@ -282,11 +305,35 @@ fn preview_publishers(plan: &mut ReleasePlan, session: &Session) -> Result<()> {
     Ok(())
 }
 
+/// Plan a final release, or the promotion of a pre-release series to its final release.
 pub fn build_release_plan(
     repository_path: impl AsRef<Path>,
     evaluated: EvaluatedReleaseDeclaration,
     analyzer: &dyn Analyzer,
     date: &str,
+    verify_previous_release: impl FnMut(
+        Oid,
+        &Version,
+        &ReleaseDeclaration,
+    ) -> Result<Option<VerifiedPredecessor>>,
+) -> Result<ReleasePlan> {
+    build_release_plan_with_pre(
+        repository_path,
+        evaluated,
+        analyzer,
+        date,
+        None,
+        verify_previous_release,
+    )
+}
+
+/// Plan a release that is a pre-release with the identifier `pre`, or a final release without it.
+pub fn build_release_plan_with_pre(
+    repository_path: impl AsRef<Path>,
+    evaluated: EvaluatedReleaseDeclaration,
+    analyzer: &dyn Analyzer,
+    date: &str,
+    pre: Option<PreReleaseIdentifier>,
     mut verify_previous_release: impl FnMut(
         Oid,
         &Version,
@@ -333,8 +380,63 @@ pub fn build_release_plan(
             )
         },
     )?;
-    let analysis = analyzer.analyze(&range, &declaration.analyzer, &declaration.tag)?;
-    let next_version = analysis.next_version(Some(&declaration.version), declaration.stable)?;
+    let since_previous = analyzer.analyze(&range, &declaration.analyzer, &declaration.tag)?;
+    // During a series, the analysis covers the whole range since the last final release.
+    let in_series = !declaration.version.pre.is_empty();
+    let series_base = if in_series {
+        final_base(&repository, evaluated.commit, &declaration)?
+            .map(|(version, commit)| -> Result<SeriesBase> {
+                Ok(SeriesBase {
+                    tag: declaration.tag.render(&version)?,
+                    version,
+                    commit,
+                })
+            })
+            .transpose()?
+    } else {
+        None
+    };
+    let series = if in_series {
+        let range = series_base.as_ref().map_or_else(
+            || CommitRange::initial(repository_path, evaluated.commit.to_string()),
+            |base| {
+                CommitRange::between(
+                    repository_path,
+                    base.commit.to_string(),
+                    evaluated.commit.to_string(),
+                )
+            },
+        )?;
+        Some(analyzer.analyze(&range, &declaration.analyzer, &declaration.tag)?)
+    } else {
+        None
+    };
+    // `HEAD` is a pending release itself: nothing follows it, so there is nothing to release.
+    let at_pending_release = previous_release
+        .as_ref()
+        .is_some_and(|previous| previous.pending && previous.commit == evaluated.commit);
+    let base_version = if in_series {
+        series_base.as_ref().map(|base| &base.version)
+    } else {
+        Some(&declaration.version)
+    };
+    let next_version = if at_pending_release {
+        None
+    } else {
+        next_release_version(
+            &declaration.version,
+            base_version,
+            series.as_ref().unwrap_or(&since_previous).bump,
+            since_previous.bump,
+            declaration.stable,
+            pre,
+        )?
+    };
+    // A pre-release lists the commits since the previous one; a final release the whole series.
+    let analysis = match series {
+        Some(series) if pre.is_none() => series,
+        _ => since_previous,
+    };
     let heading = declaration.changelog.heading()?;
     let changelog = read_optional_text(&repository, &tree, &declaration.changelog.path)?;
     // A template without `unreleased` leaves the hand-written section untouched.
@@ -346,10 +448,6 @@ pub fn build_release_plan(
             crate::changelog::read_unreleased(changelog, &heading, unreleased_heading)
         },
     );
-    // `HEAD` is a pending release itself: nothing follows it, so there are no notes to render.
-    let at_pending_release = previous_release
-        .as_ref()
-        .is_some_and(|previous| previous.pending && previous.commit == evaluated.commit);
     let notes = if at_pending_release {
         String::new()
     } else {
@@ -439,7 +537,9 @@ pub fn build_release_plan(
         commit: evaluated.commit,
         current_version: declaration.version,
         previous_release,
+        series_base,
         analysis,
+        pre,
         next_version,
         next_tag,
         release_subject,
@@ -586,6 +686,13 @@ pub fn render_plan(plan: &ReleasePlan) -> String {
             let _ = writeln!(output, "previous release   none (implicit 0.0.0 baseline)");
         }
     }
+    if let Some(base) = &plan.series_base {
+        let _ = writeln!(
+            output,
+            "series base        {} ({}, last final release)",
+            base.tag, base.commit
+        );
+    }
     let _ = writeln!(output, "analyzed commits   {}", plan.analysis.commits.len());
     for commit in &plan.analysis.commits {
         let short = &commit.id[..commit.id.len().min(7)];
@@ -620,6 +727,10 @@ pub fn render_plan(plan: &ReleasePlan) -> String {
     // `prepare` refuses to build on a pending release, so it is not suggested then.
     match &plan.next_version {
         Some(version) if plan.pending_release().is_none() => {
+            let pre = plan
+                .pre
+                .map(|pre| format!(" --pre {pre}"))
+                .unwrap_or_default();
             let trust = plan
                 .trust_argument
                 .as_ref()
@@ -627,7 +738,7 @@ pub fn render_plan(plan: &ReleasePlan) -> String {
                 .unwrap_or_default();
             let _ = writeln!(
                 output,
-                "\nNothing written. Run `presswerk prepare{trust}` to commit {version}."
+                "\nNothing written. Run `presswerk prepare{pre}{trust}` to commit {version}."
             );
         }
         _ => output.push_str("\nNothing written.\n"),

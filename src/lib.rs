@@ -7,6 +7,7 @@ pub mod cli;
 pub mod declaration;
 pub mod evaluation;
 pub mod preparation;
+pub mod prerelease;
 pub mod publication;
 pub mod publishers;
 pub mod release_commit;

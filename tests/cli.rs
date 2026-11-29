@@ -1087,3 +1087,50 @@ fn prepare_refuses_a_pending_base_before_computing_the_next_release() {
         "{stderr}"
     );
 }
+
+#[test]
+fn plan_and_prepare_a_release_candidate() {
+    let repository = release_repository();
+
+    let plan = presswerk_in(repository.path(), &["plan", "--pre", "rc"]);
+    let stdout = String::from_utf8_lossy(&plan.stdout);
+    assert!(
+        plan.status.success(),
+        "{}",
+        String::from_utf8_lossy(&plan.stderr)
+    );
+    assert!(stdout.contains("next version       0.1.0-rc.1"), "{stdout}");
+    assert!(
+        stdout.contains("Run `presswerk prepare --pre rc` to commit 0.1.0-rc.1."),
+        "{stdout}"
+    );
+
+    let prepared = presswerk_in(repository.path(), &["prepare", "--pre", "rc"]);
+    let stdout = String::from_utf8_lossy(&prepared.stdout);
+    assert!(
+        prepared.status.success(),
+        "{}",
+        String::from_utf8_lossy(&prepared.stderr)
+    );
+    assert!(stdout.starts_with("Preparing v0.1.0-rc.1 on "), "{stdout}");
+    assert!(
+        repository
+            .git(["show", "HEAD:Cargo.toml"])
+            .contains("version = \"0.1.0-rc.1\"")
+    );
+}
+
+#[test]
+fn prepare_refuses_an_unknown_pre_release_identifier() {
+    let output = presswerk(&["prepare", "--pre", "preview"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("invalid value 'preview' for '--pre <ID>'"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("[possible values: alpha, beta, rc]"),
+        "{stderr}"
+    );
+}

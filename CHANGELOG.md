@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+- ✨ `prepare --pre rc` prepares pre-releases such as `1.4.0-rc.1`, and `prepare` without `--pre`
+  promotes the series to a final release whose notes cover the whole series.
+- ✨ `plan --pre` shows the pre-release that `prepare --pre` would commit.
+
 ## [0.23.2] - 2026-11-25
 
 - 📝 Every release in the changelog starts with hand-written highlights and folds its commits
