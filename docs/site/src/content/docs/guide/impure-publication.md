@@ -100,7 +100,8 @@ These options are only valid with `--impure`:
 ## Builds of a pull request
 
 The profile `pr` above publishes the image of a pull request under its version and moves the alias
-`pr123` to it. Its npm package is uploaded with the dist-tag `pr` and moves no alias. In CI, derive the version from the commit and publish:
+`pr123` to it. Its npm package is uploaded with the dist-tag `pr` and moves no alias. In CI,
+derive the version from the commit and publish:
 
 ```console
 $ version=$(presswerk version describe --label pr123 HEAD)
@@ -117,8 +118,11 @@ $ presswerk publish --impure -p pr --var pr=123 \
     HEAD
 ```
 
-Give each pull request its own concurrency group in CI. Aliases only move forward, but between
-reading an alias and writing it, a concurrent run of the same pull request could still interleave.
+Give each pull request its own concurrency group in CI; it is required. Aliases only move forward,
+but between reading an alias and writing it, a concurrent run of the same pull request could still
+interleave. The npm dist-tag `pr` does not move forward only: npm sets it with every upload, so it
+is last writer wins, unlike the OCI alias `pr123`. Without the concurrency group, an older build
+that finishes after a newer one moves it back.
 
 ## Documentation of a pull request
 
