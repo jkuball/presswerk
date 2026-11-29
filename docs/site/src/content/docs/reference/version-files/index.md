@@ -176,9 +176,8 @@ metadata, instead of guessing a spelling, so two SemVer versions never share one
 the flake and the CLI refuse other forms that PEP 440 would normalize, such as `1.4.0-rc.1` or
 `1.4.0.0`.
 
-The file carries the release's version if its spelling matches. When no file spells the version in
-SemVer, such as in a project with only `pyproject.toml`, the flake reads `1.4.0a1`, `1.4.0b1`, and
-`1.4.0rc1` as `1.4.0-alpha.1`, `1.4.0-beta.1`, and `1.4.0-rc.1`.
+The flake and the CLI read the spelling back through the same table, `1.4.0rc1` as `1.4.0-rc.1`,
+and compare it with the other version files like any version.
 
 ## Other formats
 

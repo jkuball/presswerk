@@ -103,7 +103,10 @@ whether the metadata is valid. Its core metadata fields are sent with each uploa
 Presswerk compares versions by PEP 440, in the spelling of the release version from the
 [built-in table](/reference/version-files/#spelling): a release keeps its version, and the
 pre-release `1.4.0-rc.1` is published as `1.4.0rc1`, `1.4.0-beta.2` as `1.4.0b2`, and
-`1.4.0-alpha.3` as `1.4.0a3`. A pre-release outside the table, such as `1.4.0-dev.1`, fails
+`1.4.0-alpha.3` as `1.4.0a3`. A version from
+[`presswerk version describe`](/guide/model/#describe-commits-as-versions), such as
+`1.3.0-pr123.1795962612.g0123abc…`, is spelled as `describe --format pep440` gives it for the same
+commit, `1.3.0.dev1795962612001194684`. A pre-release outside the table, such as `1.4.0-dev.1`, fails
 `plan` and `prepare`, and build metadata such as `1.4.0+build.5` fails too, because indexes refuse
 local versions.
 

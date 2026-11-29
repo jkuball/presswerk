@@ -1,16 +1,14 @@
 use crate::analysis::{
     Analysis, Analyzer, CommitRange, render_release_notes, template_uses_unreleased,
 };
-use crate::declaration::{Publishers, ReleaseDeclaration, Spelling, Tag};
+use crate::declaration::{Publishers, ReleaseDeclaration, Tag};
 use crate::evaluation::{EvaluatedReleaseDeclaration, evaluate_release_declaration};
 use crate::publication::{Release, VerifiedPredecessor, short_oid, verify_head_predecessor};
 use crate::publishers::{Context as PublisherContext, Description, Session, Warning, WarningLevel};
 use crate::release_commit::{
     ReleaseFile, TrustedPredecessor, create_release_commit, release_subject,
 };
-use crate::version::{
-    SourceTree, VersionFileError, VersionFileWriter, consistent_version, same_version,
-};
+use crate::version::{SourceTree, VersionFileError, VersionFileWriter};
 use anyhow::{Context, Result, bail};
 use git2::{ErrorCode, ObjectType, Oid, Repository, StatusOptions, TreeWalkMode, TreeWalkResult};
 use semver::Version;
@@ -685,8 +683,8 @@ fn ensure_version_files_match(
     version_files: &[Box<dyn VersionFileWriter + '_>],
     expected: &Version,
 ) -> Result<()> {
-    let (actual, spelling) = read_version(repository, tree, version_files)?;
-    if !same_version(spelling, &actual, expected) {
+    let actual = read_version(repository, tree, version_files)?;
+    if actual != *expected {
         bail!(
             "release declaration contains version {expected}, but version files contain {actual}"
         );
@@ -698,25 +696,27 @@ fn read_version(
     repository: &Repository,
     tree: &git2::Tree<'_>,
     version_files: &[Box<dyn VersionFileWriter + '_>],
-) -> Result<(Version, Spelling)> {
-    let sources = version_files
-        .iter()
-        .filter(|file| file.reads_version())
-        .map(|writer| {
-            let contents = read_required_text(repository, tree, writer.path())?;
-            Ok((
-                writer.path(),
-                writer.spelling(),
-                writer.read_version(&contents)?,
-            ))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    if sources.is_empty() {
+) -> Result<Version> {
+    let mut sources = version_files.iter().filter(|file| file.reads_version());
+    let Some(first) = sources.next() else {
         bail!(
             "release declaration must contain at least one version file that carries the version"
         );
+    };
+    let first_contents = read_required_text(repository, tree, first.path())?;
+    let expected = first.read_version(&first_contents)?;
+    for writer in sources {
+        let contents = read_required_text(repository, tree, writer.path())?;
+        let actual = writer.read_version(&contents)?;
+        if actual != expected {
+            bail!(
+                "version files disagree: {} contains {expected}, but {} contains {actual}",
+                first.path(),
+                writer.path()
+            );
+        }
     }
-    Ok(consistent_version(sources)?)
+    Ok(expected)
 }
 
 /// The files of the candidate commit, for version files that read beyond their own file.
