@@ -108,3 +108,31 @@ versions, is described under [Version levels](/reference/analyzers/#version-leve
 
 How publication proceeds step by step, and what it does with existing releases, is described in the
 [GitHub Release publisher](/reference/publishers/github-release/#behavior) reference.
+
+## Describe commits as versions
+
+A build of a commit that is no release, such as a pull-request build, still needs a version for its
+artifacts. `presswerk version describe` derives one from the commit, like `git describe`, but
+counting forward so that it sorts above the last release:
+
+```console
+$ presswerk version describe --label pr123
+1.3.0-pr123.1795962612.g0123abc456def7890123abc456def7890123abcd
+$ presswerk version describe --format pep440
+1.3.0.dev1795962612001194684
+```
+
+The base is the next version that the analyzer finds for the commits since the last release, at
+least a patch bump above the committed version. When no commit requires a release, `describe` uses
+the patch bump and says so on standard error; standard output carries only the version. A committed
+pre-release, such as `1.4.0-rc.2`, gives a base above its core, `1.4.1` at least.
+
+The SemVer spelling adds the label (`dev` if not given), the committer time of the commit in
+seconds, and its full SHA. The PEP 440 spelling has no room for a label and appends `.devN`, with
+`N` the commit seconds × 10⁹ plus the first seven hex digits of the SHA. Both derive from the commit
+and its history alone, never from the current clock, so the same revision always gives the same
+version.
+
+Analysis needs the full history and the tag of the committed version, so `describe` fails in a
+shallow clone or without that tag. `--no-analyze` takes the committed version plus one patch
+instead and needs neither.
