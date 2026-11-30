@@ -9,7 +9,7 @@
 - ✨ npm publishers no longer need a `tag`: without one, final versions take `latest` and
   pre-releases their first identifier, such as `rc`, and a pre-release never takes `latest`.
 - ✨ `presswerk version describe` describes a commit as a SemVer or PEP 440 version that sorts
-  above the last release, for builds of commits that are no release.
+  above the last release, for builds of other commits that want to order their artifacts.
 
 ## [0.23.2] - 2026-11-25
 

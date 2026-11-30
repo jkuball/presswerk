@@ -111,9 +111,10 @@ How publication proceeds step by step, and what it does with existing releases, 
 
 ## Describe commits as versions
 
-A build of a commit that is no release, such as a pull-request build, still needs a version for its
-artifacts. `presswerk version describe` derives one from the commit, like `git describe`, but
-counting forward so that it sorts above the last release:
+A build of a commit that is no release, such as a pull-request build, may want to name its artifacts
+with a version that orders them among the releases and each other. For that case,
+`presswerk version describe` derives a version from the commit, like `git describe`, but counting
+forward so that it sorts above the last release:
 
 ```console
 $ presswerk version describe --label pr123
