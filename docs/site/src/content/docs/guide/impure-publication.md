@@ -85,8 +85,13 @@ release through `imports` and overrides it with the usual module priorities:
 }
 ```
 
-`presswerk publish --impure -p snapshot --var channel=nightly` then publishes the image under its
-version and moves the alias `snapshot-nightly` to it.
+Then this command publishes the image under the version that `version describe` gives for the
+commit and moves the alias `snapshot-nightly` to it:
+
+```console
+$ presswerk publish --impure -p snapshot --var channel=nightly \
+    --version "$(presswerk version describe HEAD)" HEAD
+```
 
 Without `--profile`, `publish --impure` uses `presswerk.default`, like every other command.
 
