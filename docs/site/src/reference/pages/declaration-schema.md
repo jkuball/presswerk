@@ -75,7 +75,8 @@ Every field is required unless noted otherwise, and unknown fields are rejected.
   URL, its `access`, `public` or `restricted`, the dist-tag `tag` sent with the upload of every
   version, and `aliases`, a list of templates without `{version}`. `tag` is missing when it is not
   declared; final versions are then uploaded with `latest` and pre-releases with their first
-  pre-release identifier. It has either a `token` credential, or a
+  pre-release identifier. A declared `tag` is used for every version, except that the CLI refuses
+  to upload a pre-release with `latest`. It has either a `token` credential, or a
   `username` and a `password` credential.
   `cargo` may be missing in older declarations. A Cargo publisher has the `name` of its crate, the
   absolute store path of its `crate` archive, its sparse `index` URL, and a `token` credential.
