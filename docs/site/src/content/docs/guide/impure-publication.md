@@ -11,6 +11,24 @@ such as a build of a branch, its documentation, or the newest build of the main 
 `presswerk publish --impure` publishes them with the same publishers and the same checks, and
 leaves your releases untouched.
 
+## Why impure publication
+
+Not every build you publish is a release. Some builds exist to be tried, deployed, or depended on
+before a release exists, or instead of one:
+
+- **Snapshots and nightlies**: the newest build of a branch, every night or on every push, for
+  testers and early adopters.
+- **Pull-request builds**: images and packages of an unmerged change, so a staging environment
+  or another repository can try it before it lands.
+- **Continuous delivery without releases**: a repository whose main branch goes to `latest` on
+  every push, where old versions do not matter.
+- **Documentation of a change**: the docs of a branch or pull request, published for review
+  (needs a publisher for static sites, see [#37](https://github.com/jkuball/presswerk/issues/37)).
+
+Without Presswerk, such flows repeat what the release already declares: registries, credentials,
+naming rules, and checks that a retry does not publish twice. `--impure` reuses all of that and
+keeps these builds out of the release history.
+
 An impure publication:
 
 - pushes no Git tag, has no release commit, and never enters the release history, so `plan` and
@@ -61,16 +79,20 @@ in
 {
   presswerk.default = presswerk.lib.mkRelease release;
 
-  presswerk.pr = presswerk.lib.mkRelease {
+  presswerk.snapshot = presswerk.lib.mkRelease {
     imports = [ release ];
     impure = true;
     publishers.github-release.default.enable = false;
-    publishers.oci-image.app.aliases = lib.mkForce [ "pr{var.pr}" ];
-    publishers.npm.lib.tag = lib.mkForce "pr";
+    publishers.oci-image.app.aliases = lib.mkForce [ "snapshot-{var.channel}" ];
+    publishers.npm.lib.tag = lib.mkForce "snapshot";
     publishers.npm.lib.aliases = lib.mkForce [ ];
   };
 }
 ```
+
+`presswerk publish --impure -p snapshot --var channel=nightly` then publishes the image under its
+version, moves the alias `snapshot-nightly` to it, and uploads the npm package with the dist-tag
+`snapshot`.
 
 The module system cannot remove what an import declares, so every publisher has
 [`enable`](/reference/options/), `true` by default. A disabled publisher is left out of the
@@ -91,7 +113,8 @@ These options are only valid with `--impure`:
   only such Python files, and must match the artifacts otherwise. A version that
   `presswerk version describe` derives from the commit and its history fits: the same revision
   always gives the same version, and later commits sort higher.
-- `--var <key>=<value>`: fills the placeholder `{var.<key>}`, such as `pr{var.pr}`. Placeholders
+- `--var <key>=<value>`: fills the placeholder `{var.<key>}`, such as `snapshot-{var.channel}`
+  with `--var channel=nightly`. Placeholders
   work only in the names that move with a build: OCI image `tags` and `aliases`, npm `tag` and
   `aliases`, and claims. Anywhere else, such as a repository, a registry, a credential, or a path,
   a placeholder fails the run. Every placeholder needs a value and every value a placeholder; the
@@ -109,9 +132,21 @@ These options are only valid with `--impure`:
 
 ## Builds of a pull request
 
-The profile `pr` above publishes the image of a pull request under its version and moves the alias
-`pr123` to it. Its npm package is uploaded with the dist-tag `pr` and moves no alias. In CI,
-derive the version from the commit and publish:
+A profile `pr` publishes the image of a pull request under its version and moves the alias
+`pr123` to it. Its npm package is uploaded with the dist-tag `pr` and moves no alias:
+
+```nix title="flake.nix"
+presswerk.pr = presswerk.lib.mkRelease {
+  imports = [ release ];
+  impure = true;
+  publishers.github-release.default.enable = false;
+  publishers.oci-image.app.aliases = lib.mkForce [ "pr{var.pr}" ];
+  publishers.npm.lib.tag = lib.mkForce "pr";
+  publishers.npm.lib.aliases = lib.mkForce [ ];
+};
+```
+
+In CI, derive the version from the commit and publish:
 
 ```console
 $ version=$(presswerk version describe --label pr123 HEAD)

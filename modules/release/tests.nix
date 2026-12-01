@@ -2084,6 +2084,14 @@ in
             publishers.npm.lib.tag = lib.mkForce "pr";
             publishers.npm.lib.aliases = lib.mkForce [ ];
           };
+          snapshot = mkBareRelease {
+            imports = [ release ];
+            impure = true;
+            publishers.github-release.default.enable = false;
+            publishers.oci-image.app.aliases = lib.mkForce [ "snapshot-{var.channel}" ];
+            publishers.npm.lib.tag = lib.mkForce "snapshot";
+            publishers.npm.lib.aliases = lib.mkForce [ ];
+          };
           docs = mkBareRelease {
             imports = [ release ];
             impure = true;
@@ -2122,6 +2130,10 @@ in
             aliases = pr.publishers.oci-image.app.aliases;
             npmTag = pr.publishers.npm.lib.tag;
           };
+          snapshot = {
+            aliases = snapshot.publishers.oci-image.app.aliases;
+            npmTag = snapshot.publishers.npm.lib.tag;
+          };
           docs = publishers docs;
           main = { inherit (main) impure; tags = main.publishers.oci-image.app.tags; };
         };
@@ -2132,6 +2144,10 @@ in
           publishers = { cargo = [ ]; github-release = [ ]; npm = [ "lib" ]; oci-helm = [ ]; oci-image = [ "app" ]; python = [ ]; };
           aliases = [ "pr{var.pr}" ];
           npmTag = "pr";
+        };
+        snapshot = {
+          aliases = [ "snapshot-{var.channel}" ];
+          npmTag = "snapshot";
         };
         docs = { cargo = [ ]; github-release = [ ]; npm = [ ]; oci-helm = [ ]; oci-image = [ "docs" ]; python = [ ]; };
         main = { impure = true; tags = [ ]; };
