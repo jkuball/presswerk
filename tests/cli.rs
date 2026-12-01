@@ -1246,3 +1246,15 @@ fn version_describe_refuses_analysis_in_a_shallow_clone_with_a_hint() {
         "{stderr}"
     );
 }
+
+#[test]
+fn version_describe_refuses_the_identifiers_of_prepare_pre_as_labels() {
+    for label in ["alpha", "beta", "rc"] {
+        let output = presswerk(&["version", "describe", "--label", label]);
+
+        assert!(!output.status.success(), "{label}");
+        assert!(output.stdout.is_empty(), "{label}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("`prepare --pre` uses"), "{stderr}");
+    }
+}

@@ -191,7 +191,7 @@ mod tests {
     #[test]
     fn descriptions_become_development_releases() {
         // 0x0123abc = 1_194_684.
-        for label in ["dev", "pr123", "rc", "alpha"] {
+        for label in ["dev", "pr123", "release-candidate"] {
             let version = semver(&format!("1.3.0-{label}.1795962612.g{SHA}"));
             assert_eq!(
                 to_pep440(&version).unwrap(),
@@ -219,6 +219,9 @@ mod tests {
             format!("1.3.0-dev.1795962612.{SHA}"),
             format!("1.3.0-dev.1795962612.g{}", &SHA[..39]),
             format!("1.3.0-dev.1795962612.g{SHA}.1"),
+            // `prepare --pre` owns these identifiers, so they never name a description.
+            format!("1.3.0-rc.1795962612.g{SHA}"),
+            format!("1.3.0-alpha.1795962612.g{SHA}"),
             format!("1.3.0-dev.99999999999999999999.g{SHA}"),
         ] {
             let version = semver(&version);

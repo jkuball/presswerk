@@ -174,10 +174,11 @@ the patch bump and says so on standard error; standard output carries only the v
 pre-release, such as `1.4.0-rc.2`, gives a base above its core, `1.4.1` at least.
 
 The SemVer spelling adds the label (`dev` if not given), the committer time of the commit in
-seconds, and its full SHA. The PEP 440 spelling has no room for a label and appends `.devN`, with
-`N` the commit seconds × 10⁹ plus the first seven hex digits of the SHA. Both derive from the commit
-and its history alone, never from the current clock, so the same revision always gives the same
-version.
+seconds, and its full SHA. The label is never one of the identifiers of `prepare --pre`, such as
+`rc`, so a described version never takes a name that a [pre-release](#pre-releases) needs. The
+PEP 440 spelling has no room for a label and appends `.devN`, with `N` the commit seconds × 10⁹
+plus the first seven hex digits of the SHA. Both derive from the commit and its history alone,
+never from the current clock, so the same revision always gives the same version.
 
 Analysis needs the full history and the tag of the committed version, so `describe` fails in a
 shallow clone or without that tag. `--no-analyze` takes the committed version plus one patch

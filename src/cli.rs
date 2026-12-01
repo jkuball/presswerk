@@ -54,7 +54,7 @@ pub enum Command {
 pub enum VersionCommand {
     /// Describe a commit as a version that sorts above the last release.
     Describe {
-        /// The SemVer pre-release label, a single identifier; `dev` if not given. Not valid with `--format pep440`.
+        /// The SemVer pre-release label, a single identifier; `dev` if not given. Not valid with `--format pep440`, and never an identifier of `prepare --pre`, such as `rc`.
         #[arg(long, value_name = "LABEL")]
         label: Option<String>,
         /// How to spell the version: `semver` as `<base>-<label>.<seconds>.g<sha>`, `pep440` as `<base>.dev<N>`.
