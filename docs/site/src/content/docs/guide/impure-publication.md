@@ -6,10 +6,8 @@ sidebar:
 ---
 
 A release is determined by its commit: `prepare` writes the version and notes into a release
-commit, and `publish` tags exactly that commit. Some things you want to publish are not releases,
-such as a build of a branch, its documentation, or the newest build of the main branch.
-`presswerk publish --impure` publishes them with the same publishers and the same checks, and
-leaves your releases untouched.
+commit, and `publish` tags exactly that commit. `presswerk publish --impure` publishes other builds
+with the same publishers and the same checks, and leaves your releases untouched.
 
 ## Why impure publication
 
@@ -29,14 +27,14 @@ Without Presswerk, such flows repeat what the release already declares: registri
 naming rules, and checks that a retry does not publish twice. `--impure` reuses all of that and
 keeps these builds out of the release history.
 
+## How it differs from a release
+
 An impure publication:
 
 - pushes no Git tag, has no release commit, and never enters the release history, so `plan` and
   `prepare` never see it;
 - needs a SemVer pre-release version that no release can take, such as
-  `1.3.0-dev.1795962612.g0123abc…`: its first identifier is none of those `prepare --pre` uses,
-  and no release tag carries it, in the tag format of the profile or of `presswerk.default`. The
-  check reads the local tags, so CI must fetch them, as `version describe` needs anyway;
+  `1.3.0-dev.1795962612.g0123abc…`;
 - still compares every publisher's remote state before anything is written, so a retry with the
   same inputs changes nothing and different bytes under the same version fail the run;
 - moves the aliases of its profile, only forward, so an older build that finishes after a newer
@@ -71,8 +69,6 @@ let
       package = self.packages.x86_64-linux.lib-tarball;
       registry = "https://registry.npmjs.org";
       access = "public";
-      tag = "presswerk";
-      aliases = [ "latest" ];
       token.env = "NPM_TOKEN";
     };
   };
@@ -85,15 +81,15 @@ in
     impure = true;
     publishers.github-release.default.enable = false;
     publishers.oci-image.app.aliases = lib.mkForce [ "snapshot-{var.channel}" ];
-    publishers.npm.lib.tag = lib.mkForce "snapshot";
-    publishers.npm.lib.aliases = lib.mkForce [ ];
+    publishers.npm.lib.tag = "snapshot";
   };
 }
 ```
 
 `presswerk publish --impure -p snapshot --var channel=nightly` then publishes the image under its
 version, moves the alias `snapshot-nightly` to it, and uploads the npm package with the dist-tag
-`snapshot`.
+`snapshot`. The profile replaces the aliases `latest` and `{major}` with `lib.mkForce`, because
+only a release may move those.
 
 Without `--profile`, `publish --impure` uses `presswerk.default`, like every other command.
 
@@ -113,7 +109,10 @@ These options are only valid with `--impure`:
   gives the same version for the same revision and a higher one for every later commit. It may be
   left out when an `--artifact` file already carries the version, such as an npm tarball, a crate,
   or a Helm chart, and must match them otherwise. OCI images and Python files carry no version
-  Presswerk can use, so a profile with only those needs `--version`.
+  Presswerk can use, so a profile with only those needs `--version`. A version must not start
+  with an identifier that `prepare --pre` uses, and no release tag may carry it, in the tag format
+  of the profile or of `presswerk.default`. That check reads the local tags, so CI fetches them, as
+  `version describe` needs anyway.
 - `--var <key>=<value>`: fills the placeholder `{var.<key>}`, so the alias `snapshot-{var.channel}`
   becomes `snapshot-nightly` with `--var channel=nightly`. Placeholders work in claims and in the
   fields a publisher allows them in, such as the tags and aliases of an OCI image; each publisher's
@@ -136,7 +135,7 @@ Two complete setups show how profiles, options, and CI fit together.
 ### Pull-request builds
 
 A profile `pr` publishes the image of a pull request under its version and moves the alias
-`pr123` to it. Its npm package is uploaded with the dist-tag `pr` and moves no alias:
+`pr123` to it. Its npm package is uploaded with the dist-tag `pr`:
 
 ```nix title="flake.nix"
 presswerk.pr = presswerk.lib.mkRelease {
@@ -144,8 +143,7 @@ presswerk.pr = presswerk.lib.mkRelease {
   impure = true;
   publishers.github-release.default.enable = false;
   publishers.oci-image.app.aliases = lib.mkForce [ "pr{var.pr}" ];
-  publishers.npm.lib.tag = lib.mkForce "pr";
-  publishers.npm.lib.aliases = lib.mkForce [ ];
+  publishers.npm.lib.tag = "pr";
 };
 ```
 
@@ -157,8 +155,8 @@ $ presswerk publish --impure -p pr --var pr=123 --version "$version" HEAD
 ```
 
 The images come from the store paths of the flake, as for a release. A package whose version is
-part of its archive, such as an npm tarball, must carry that version, so build it with the version
-in a job before and hand it over with `--artifact`:
+part of its archive, such as an npm tarball, must carry that version, so build it with that version
+in an earlier job and hand it over with `--artifact`:
 
 ```console
 $ presswerk publish --impure -p pr --var pr=123 \
@@ -166,11 +164,10 @@ $ presswerk publish --impure -p pr --var pr=123 \
     HEAD
 ```
 
-Give each pull request its own concurrency group in CI; it is required. Aliases only move forward,
-but between reading an alias and writing it, a concurrent run of the same pull request could still
-interleave. The npm dist-tag `pr` does not move forward only: npm sets it with every upload, so it
-is last writer wins, unlike the OCI alias `pr123`. Without the concurrency group, an older build
-that finishes after a newer one moves it back.
+Run the builds of one pull request one at a time, with its own concurrency group in CI. OCI aliases
+only move forward, but a concurrent run can still interleave between reading and writing one, and
+npm sets its dist-tag with every upload: without the group, an older build that finishes last
+moves `pr` back.
 
 ### A repository that only publishes its main branch
 

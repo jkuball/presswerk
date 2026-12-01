@@ -2071,8 +2071,6 @@ in
               package = image;
               registry = "https://registry.npmjs.org";
               access = "public";
-              tag = "presswerk";
-              aliases = [ "latest" ];
               token.env = "NPM_TOKEN";
             };
           };
@@ -2081,16 +2079,14 @@ in
             impure = true;
             publishers.github-release.default.enable = false;
             publishers.oci-image.app.aliases = lib.mkForce [ "pr{var.pr}" ];
-            publishers.npm.lib.tag = lib.mkForce "pr";
-            publishers.npm.lib.aliases = lib.mkForce [ ];
+            publishers.npm.lib.tag = "pr";
           };
           snapshot = mkBareRelease {
             imports = [ release ];
             impure = true;
             publishers.github-release.default.enable = false;
             publishers.oci-image.app.aliases = lib.mkForce [ "snapshot-{var.channel}" ];
-            publishers.npm.lib.tag = lib.mkForce "snapshot";
-            publishers.npm.lib.aliases = lib.mkForce [ ];
+            publishers.npm.lib.tag = "snapshot";
           };
           main = mkBareRelease {
             sourceRoot = fixtureRoot;
