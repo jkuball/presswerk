@@ -53,7 +53,12 @@ fn reference_describes_arguments_and_options() {
 
     let prepare = subcommand(&reference, "presswerk prepare");
     assert!(prepare.arguments.is_empty());
-    let trust = &prepare.options[0];
+    let pre = &prepare.options[0];
+    assert_eq!(pre.long.as_deref(), Some("pre"));
+    assert_eq!(pre.value_names, ["ID"]);
+    assert_eq!(pre.possible_values, ["alpha", "beta", "rc"]);
+    assert!(jobs.possible_values.is_empty());
+    let trust = &prepare.options[1];
     assert_eq!(trust.long.as_deref(), Some("trust-predecessor"));
     assert_eq!(trust.value_names, ["TAG=SHA"]);
     assert!(
@@ -80,5 +85,9 @@ fn reference_omits_help_but_keeps_version() {
         .iter()
         .filter_map(|option| option.long.as_deref())
         .collect();
-    assert_eq!(plan, ["trust-predecessor"], "plan has no help option");
+    assert_eq!(
+        plan,
+        ["pre", "trust-predecessor"],
+        "plan has no help option"
+    );
 }

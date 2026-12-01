@@ -30,6 +30,7 @@ export interface CliArgument {
   valueNames: string[];
   required: boolean;
   defaults: string[];
+  possibleValues: string[];
   help: string | null;
 }
 

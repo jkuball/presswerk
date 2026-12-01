@@ -8,6 +8,9 @@
   spelling, such as `1.4.0rc1`, and fail for any other pre-release.
 - ✨ npm publishers no longer need a `tag`: without one, final versions take `latest` and
   pre-releases their first identifier, such as `rc`, and a pre-release never takes `latest`.
+- ✨ `prepare --pre rc` prepares pre-releases such as `1.4.0-rc.1`, and `prepare` without `--pre`
+  promotes the series to a final release whose notes cover the whole series.
+- ✨ `plan --pre` shows the pre-release that `prepare --pre` would commit.
 
 ## [0.23.2] - 2026-11-25
 

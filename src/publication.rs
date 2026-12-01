@@ -1788,7 +1788,9 @@ fn verified_remote_predecessor(
     })
 }
 
-fn final_base(
+/// The highest final release tagged on an ancestor of `candidate`, other than the candidate's own
+/// version: the base of a pre-release series.
+pub(crate) fn final_base(
     repository: &Repository,
     candidate: Oid,
     declaration: &ReleaseDeclaration,
