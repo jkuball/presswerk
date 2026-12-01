@@ -175,7 +175,7 @@ function matchOption(options, path) {
 
 /**
  * The names that a code block passes to `mkRelease` as release modules: `mkRelease release`, or
- * `imports = [ release ]` inside a `mkRelease { … }` call.
+ * `imports = [ release ]` inside a `mkRelease { … }` call or a function module passed to it.
  */
 function releaseModuleNames(lines) {
   const names = new Set();
@@ -184,7 +184,8 @@ function releaseModuleNames(lines) {
   for (const { text } of lines) {
     for (const passed of text.matchAll(/\bmkRelease\s+([A-Za-z_][\w'-]*)/g)) names.add(passed[1]);
     if (depth === null) {
-      if (/\bmkRelease\s*\{/.test(text)) depth = 0;
+      // `mkRelease {`, or a function module such as `mkRelease ({ lib, ... }: {`.
+      if (/\bmkRelease\b.*\{\s*$/.test(text)) depth = 0;
       else continue;
     }
     const imports = /\bimports\s*=\s*\[([^\]]*)\]/.exec(text);

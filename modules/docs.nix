@@ -233,6 +233,8 @@ in
         grep -q 'href="/reference/options/?filter=publishers.python.%3Cname%3E.distributions" class="pw-code-link"' "$site/reference/publishers/python/index.html"
         # A release module passed to mkRelease by name, the guide's `let release = { … }`, links its options too.
         grep -q 'href="/reference/options/?filter=publishers.github-release.%3Cname%3E.repository" class="pw-code-link"' "$site/guide/impure-publication/index.html"
+        # Options inside a function module, such as `mkRelease ({ lib, ... }: { … })`, link too.
+        grep -q 'href="/reference/options/?filter=publishers.github-release.%3Cname%3E.enable" class="pw-code-link"' "$site/guide/impure-publication/index.html"
         grep -q 'id="publishers.github-release.name.token.env"' "$site/reference/options/index.html"
         ! grep -q 'id="publishers.oci"' "$site/reference/options/index.html"
         grep -q '^# Reproducible releases for Nix flakes$' "$site/index.md"

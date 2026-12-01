@@ -54,9 +54,8 @@ release through `imports` and overrides it with the usual module priorities:
 {
   # inputs = { … };
 
-  outputs = { self, nixpkgs, presswerk, ... }:
+  outputs = { self, presswerk, ... }:
     let
-      inherit (nixpkgs) lib;
       release = {
         sourceRoot = self.outPath;
         versionFiles.cargo.app = { };
@@ -74,13 +73,13 @@ release through `imports` and overrides it with the usual module priorities:
     {
       presswerk.default = presswerk.lib.mkRelease release;
 
-      presswerk.snapshot = presswerk.lib.mkRelease {
+      presswerk.snapshot = presswerk.lib.mkRelease ({ lib, ... }: {
         imports = [ release ];
         impure = true;
         publishers.github-release.default.enable = false;
         # Replaces latest, kept for releases, and {major}, which only a release may move.
         publishers.oci-image.app.aliases = lib.mkForce [ "snapshot-{var.channel}" ];
-      };
+      });
     };
 }
 ```
@@ -142,14 +141,14 @@ also publishes an npm package `lib`, the profile gives it a dist-tag per pull re
 `pr123`:
 
 ```nix title="flake.nix"
-presswerk.pr = presswerk.lib.mkRelease {
+presswerk.pr = presswerk.lib.mkRelease ({ lib, ... }: {
   imports = [ release ];
   impure = true;
   publishers.github-release.default.enable = false;
   publishers.oci-image.app.aliases = lib.mkForce [ "pr{var.pr}" ];
   # Only if the release also declares publishers.npm.lib:
   publishers.npm.lib.tag = "pr{var.pr}";
-};
+});
 ```
 
 In CI, derive the version from the commit and publish:

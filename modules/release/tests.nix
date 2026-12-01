@@ -2075,19 +2075,19 @@ in
             access = "public";
             token.env = "NPM_TOKEN";
           };
-          pr = mkBareRelease {
+          pr = mkBareRelease ({ lib, ... }: {
             imports = [ release npm ];
             impure = true;
             publishers.github-release.default.enable = false;
             publishers.oci-image.app.aliases = lib.mkForce [ "pr{var.pr}" ];
             publishers.npm.lib.tag = "pr{var.pr}";
-          };
-          snapshot = mkBareRelease {
+          });
+          snapshot = mkBareRelease ({ lib, ... }: {
             imports = [ release ];
             impure = true;
             publishers.github-release.default.enable = false;
             publishers.oci-image.app.aliases = lib.mkForce [ "snapshot-{var.channel}" ];
-          };
+          });
           main = mkBareRelease {
             sourceRoot = fixtureRoot;
             versionFiles.cargo.example.cargoToml = cargoToml;
