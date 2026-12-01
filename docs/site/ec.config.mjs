@@ -185,7 +185,7 @@ function releaseModuleNames(lines) {
     for (const passed of text.matchAll(/\bmkRelease\s+([A-Za-z_][\w'-]*)/g)) names.add(passed[1]);
     if (depth === null) {
       // `mkRelease {`, or a function module such as `mkRelease ({ lib, ... }: {`.
-      if (/\bmkRelease\b.*\{\s*$/.test(text)) depth = 0;
+      if (/\bmkRelease\s*\{/.test(text) || /\bmkRelease\b.*\{\s*$/.test(text)) depth = 0;
       else continue;
     }
     const imports = /\bimports\s*=\s*\[([^\]]*)\]/.exec(text);
