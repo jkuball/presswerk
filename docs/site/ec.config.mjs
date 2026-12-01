@@ -188,7 +188,12 @@ function releaseModuleNames(lines) {
       else continue;
     }
     const imports = /\bimports\s*=\s*\[([^\]]*)\]/.exec(text);
-    if (imports) for (const name of imports[1].match(/[A-Za-z_][\w'-]*/g) ?? []) names.add(name);
+    // Only whole bare identifiers name a module; a path such as `./release.nix` does not.
+    if (imports) {
+      for (const entry of imports[1].trim().split(/\s+/)) {
+        if (/^[A-Za-z_][\w'-]*$/.test(entry)) names.add(entry);
+      }
+    }
     depth += (text.match(/\{/g) ?? []).length - (text.match(/\}/g) ?? []).length;
     if (depth <= 0) depth = null;
   }
