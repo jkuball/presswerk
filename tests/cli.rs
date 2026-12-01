@@ -1121,6 +1121,7 @@ fn impure_repository(default_impure: bool) -> GitRepo {
       }} // (if {default_impure} then {{ impure = true; }} else {{ }});
       presswerk.main = base // {{
         impure = true;
+        tag.format = "snap-{{version}}";
         publishers."oci-image".image = {{
           repository = "ghcr.io/owner/project";
           platforms."linux/amd64" = "/nix/store/00000000000000000000000000000000-image.tar.gz";
@@ -1489,4 +1490,38 @@ fn version_describe_refuses_the_identifiers_of_prepare_pre_as_labels() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("`prepare --pre` uses"), "{stderr}");
     }
+}
+
+#[test]
+fn publish_impure_refuses_a_version_with_a_release_tag_of_the_default_declaration() {
+    let repository = impure_repository(false);
+    let publish = |version: &str| {
+        failure(&presswerk_in(
+            repository.path(),
+            &[
+                "publish",
+                "--impure",
+                "-p",
+                "main",
+                "--version",
+                version,
+                "--var",
+                "channel=edge",
+            ],
+        ))
+    };
+    // A release in the format of presswerk.default, not of the profile.
+    repository.git(["tag", "v0.1.0-main.1"]);
+    let stderr = publish("0.1.0-main.1");
+    assert!(
+        stderr.contains("the release tag v0.1.0-main.1 exists"),
+        "{stderr}"
+    );
+    // The profile's own format counts, too.
+    repository.git(["tag", "snap-0.1.0-main.2"]);
+    let stderr = publish("0.1.0-main.2");
+    assert!(
+        stderr.contains("the release tag snap-0.1.0-main.2 exists"),
+        "{stderr}"
+    );
 }

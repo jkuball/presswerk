@@ -35,7 +35,8 @@ An impure publication:
   `prepare` never see it;
 - needs a SemVer pre-release version that no release can take, such as
   `1.3.0-dev.1795962612.g0123abc…`: its first identifier is none of those `prepare --pre` uses,
-  and no release tag carries it;
+  and no release tag carries it, in the tag format of the profile or of `presswerk.default`. The
+  check reads the local tags, so CI must fetch them, as `version describe` needs anyway;
 - still compares every publisher's remote state before anything is written, so a retry with the
   same inputs changes nothing and different bytes under the same version fail the run;
 - moves the aliases of its profile, only forward, so an older build that finishes after a newer

@@ -9,7 +9,7 @@
 //! `prepare --pre` uses, and no release tag carries it.
 
 use crate::declaration::Purity;
-use crate::evaluation::ReleaseDeclarationEvaluator;
+use crate::evaluation::{DEFAULT_PROFILE, EvaluationError, ReleaseDeclarationEvaluator};
 use crate::pep440;
 use crate::prerelease::PreReleaseIdentifier;
 use crate::publication::{
@@ -96,11 +96,31 @@ pub fn publish_impure(
         embedded.extend(versions);
     }
     let version = resolve_version(given_version.as_ref(), &embedded)?;
-    let tag = declaration
-        .tag
-        .render(&version)
-        .map_err(|error| PublicationError::new(error.to_string()))?;
-    refuse_release_tag(repository_path, &tag, &version)?;
+    // A release may be tagged in the format of `presswerk.default` rather than the profile's.
+    let mut formats = vec![declaration.tag.clone()];
+    if request.profile != DEFAULT_PROFILE {
+        match ReleaseDeclarationEvaluator::new()
+            .allow_shallow()
+            .with_purity(Purity::Inspect)
+            .evaluate(repository_path, &request.revision)
+        {
+            Ok(default) if default.declaration.tag != declaration.tag => {
+                formats.push(default.declaration.tag);
+            }
+            Ok(_) | Err(EvaluationError::MissingDeclaration(_)) => {}
+            Err(error) => {
+                return Err(PublicationError::new(format!(
+                    "could not read presswerk.default for its release tags: {error}"
+                )));
+            }
+        }
+    }
+    for format in &formats {
+        let tag = format
+            .render(&version)
+            .map_err(|error| PublicationError::new(error.to_string()))?;
+        refuse_release_tag(repository_path, &tag, &version)?;
+    }
 
     let publishers = declaration
         .publishers
@@ -350,7 +370,8 @@ pub fn resolve_version(
 }
 
 /// Fails if the local repository has the release tag of `version`, so an impure publication
-/// never takes the version of a release, such as one of an older release line.
+/// never takes the version of a release, such as one of an older release line. Only local tags
+/// count, so CI must fetch them, as `version describe` needs anyway.
 fn refuse_release_tag(
     repository_path: &Path,
     tag: &str,
