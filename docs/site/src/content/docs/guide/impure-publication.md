@@ -172,9 +172,8 @@ only move forward, but a concurrent run can still interleave between reading and
 
 ### A repository that only publishes its main branch
 
-A repository that never releases, but keeps `latest` at the newest build of its main branch, needs
-neither release commits nor tags. Its declaration is impure, so nothing can release it, and its OCI
-image publisher declares no tags, so it moves nothing but its aliases:
+Presswerk also fits a repository that never releases. This one keeps `latest` at the newest build
+of its main branch:
 
 ```nix title="flake.nix"
 presswerk.default = presswerk.lib.mkRelease {
@@ -193,6 +192,8 @@ presswerk.default = presswerk.lib.mkRelease {
 };
 ```
 
+`impure = true` means nothing can release it, and without tags its publisher moves only its aliases.
+
 Run it for every push to the main branch:
 
 ```console
@@ -200,5 +201,4 @@ $ presswerk publish --impure --version "$(presswerk version describe --label mai
 ```
 
 `latest` moves to the newest build only: a build of an older commit that finishes later leaves it
-alone. Only a declaration with `impure = true` may declare an OCI image publisher without tags;
-every other one needs at least one tag with `{version}`.
+alone. Without `impure = true`, an OCI image publisher needs at least one tag with `{version}`.
