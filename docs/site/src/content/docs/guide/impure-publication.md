@@ -108,9 +108,9 @@ These options are only valid with `--impure`:
 
 - `--version <version>`: the version to publish. Without it, the version comes from the files of
   `--artifact` alone, never from the store paths of the flake. A Python file names a version only
-  if its PEP 440 version reads back without loss, such as `1.4.0rc1`; the `1.4.0.dev…` form of
+  if its PEP 440 version reads back without loss, which the `1.4.0.dev…` form of
   `version describe` does not. So `--version` is required for a profile with only OCI images or
-  only such Python files, and must match the artifacts otherwise. A version that
+  only Python files, and must match the artifacts otherwise. A version that
   `presswerk version describe` derives from the commit and its history fits: the same revision
   always gives the same version, and later commits sort higher.
 - `--var <key>=<value>`: fills the placeholder `{var.<key>}`, such as `snapshot-{var.channel}`

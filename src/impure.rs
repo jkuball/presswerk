@@ -11,11 +11,13 @@
 use crate::declaration::Purity;
 use crate::evaluation::ReleaseDeclarationEvaluator;
 use crate::pep440;
+use crate::prerelease::PreReleaseIdentifier;
 use crate::publication::{
     Progress, PublicationError, PublishEvent, PublishReport, Release, check_secrets,
     fetch_artifacts, run_publishers,
 };
 use crate::publishers::{EmbeddedVersion, ReplacedArtifact, Session, check_claims};
+use clap::ValueEnum;
 use semver::Version;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -94,6 +96,11 @@ pub fn publish_impure(
         embedded.extend(versions);
     }
     let version = resolve_version(given_version.as_ref(), &embedded)?;
+    let tag = declaration
+        .tag
+        .render(&version)
+        .map_err(|error| PublicationError::new(error.to_string()))?;
+    refuse_release_tag(repository_path, &tag, &version)?;
 
     let publishers = declaration
         .publishers
@@ -344,7 +351,38 @@ pub fn resolve_version(
             "version {version} from {from} must be a pre-release, so an impure publication never takes the name of a release"
         )));
     }
+    // `prepare --pre` releases pre-releases with these identifiers, such as `1.4.0-rc.1`.
+    let identifier = version.pre.as_str().split('.').next().unwrap_or_default();
+    if PreReleaseIdentifier::from_str(identifier, false).is_ok() {
+        return Err(PublicationError::new(format!(
+            "version {version} from {from} starts its pre-release with {identifier:?}, which `prepare --pre` uses for releases; use another label, such as `version describe` gives"
+        )));
+    }
     Ok(version)
+}
+
+/// Fails if the local repository has the release tag of `version`, so an impure publication
+/// never takes the version of a release, such as one of an older release line.
+fn refuse_release_tag(
+    repository_path: &Path,
+    tag: &str,
+    version: &Version,
+) -> Result<(), PublicationError> {
+    let repository = git2::Repository::open(repository_path).map_err(|error| {
+        PublicationError::new(format!(
+            "could not open Git repository {}: {error}",
+            repository_path.display()
+        ))
+    })?;
+    match repository.find_reference(&format!("refs/tags/{tag}")) {
+        Ok(_) => Err(PublicationError::new(format!(
+            "version {version} is released: the release tag {tag} exists, so an impure publication cannot take it"
+        ))),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(()),
+        Err(error) => Err(PublicationError::new(format!(
+            "could not look up the release tag {tag}: {error}"
+        ))),
+    }
 }
 
 #[cfg(test)]
@@ -399,7 +437,7 @@ mod tests {
     #[test]
     fn python_versions_are_compared_in_pep_440() {
         let version = Version::parse("1.3.0-rc.1").unwrap();
-        resolve_version(Some(&version), &[pep440("lib.whl", "1.3.0rc1")]).unwrap();
+        // The comparison comes first, so a wrong file is named before the version is judged.
         let error = resolve_version(Some(&version), &[pep440("lib.whl", "1.3.0rc2")])
             .unwrap_err()
             .to_string();
@@ -407,12 +445,16 @@ mod tests {
             error.starts_with("lib.whl carries version 1.3.0rc2"),
             "{error}"
         );
-        // A PEP 440 version that reads back without loss names the SemVer version.
-        assert_eq!(
-            resolve_version(None, &[pep440("lib.whl", "1.3.0rc1")]).unwrap(),
-            version
+        // A PEP 440 version that reads back without loss names the SemVer version, which is
+        // then one that `prepare --pre` releases.
+        let error = resolve_version(None, &[pep440("lib.whl", "1.3.0rc1")])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with("version 1.3.0-rc.1 from lib.whl starts its pre-release with \"rc\""),
+            "{error}"
         );
-        // One of `version describe` does not, so --version is required.
+        // One of `version describe` names none, so --version is required.
         let error = resolve_version(None, &[pep440("lib.whl", "1.2.4.dev1795962612001194684")])
             .unwrap_err()
             .to_string();
@@ -436,6 +478,59 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("which is not"), "{error}");
+    }
+
+    #[test]
+    fn the_version_takes_no_identifier_of_prepare_pre() {
+        for version in [
+            "1.3.0-alpha.1",
+            "1.3.0-beta.2",
+            "1.3.0-rc.1",
+            "1.3.0-rc.1.x",
+        ] {
+            let error = resolve_version(Some(&Version::parse(version).unwrap()), &[])
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("which `prepare --pre` uses"), "{error}");
+        }
+        for version in [
+            "1.3.0-dev.1",
+            "1.3.0-pr123.1",
+            "1.3.0-rcx.1",
+            "1.3.0-preview.1",
+        ] {
+            resolve_version(Some(&Version::parse(version).unwrap()), &[]).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_released_version_is_refused_by_its_tag() {
+        let directory = tempfile::tempdir().unwrap();
+        let repository = git2::Repository::init(directory.path()).unwrap();
+        let signature = git2::Signature::now("Test", "test@example.com").unwrap();
+        let tree = repository
+            .find_tree(repository.index().unwrap().write_tree().unwrap())
+            .unwrap();
+        let commit = repository
+            .commit(Some("HEAD"), &signature, &signature, "init", &tree, &[])
+            .unwrap();
+        repository
+            .tag_lightweight(
+                "v1.3.0-snapshot.1",
+                &repository.find_object(commit, None).unwrap(),
+                false,
+            )
+            .unwrap();
+        let released = Version::parse("1.3.0-snapshot.1").unwrap();
+        let error = refuse_release_tag(directory.path(), "v1.3.0-snapshot.1", &released)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("the release tag v1.3.0-snapshot.1 exists"),
+            "{error}"
+        );
+        let other = Version::parse("1.3.0-snapshot.2").unwrap();
+        refuse_release_tag(directory.path(), "v1.3.0-snapshot.2", &other).unwrap();
     }
 
     #[test]
