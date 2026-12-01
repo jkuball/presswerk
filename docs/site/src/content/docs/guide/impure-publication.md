@@ -136,9 +136,7 @@ Two complete setups show how profiles, options, and CI fit together.
 ### Pull-request builds
 
 A profile `pr` publishes the image of a pull request under its version and moves the alias
-`pr123` to it. Packages for other repositories are often the point of such builds: if the release
-also publishes an npm package `lib`, the profile gives it a dist-tag per pull request, such as
-`pr123`:
+`pr123` to it:
 
 ```nix title="flake.nix"
 presswerk.pr = presswerk.lib.mkRelease ({ lib, ... }: {
@@ -146,32 +144,31 @@ presswerk.pr = presswerk.lib.mkRelease ({ lib, ... }: {
   impure = true;
   publishers.github-release.default.enable = false;
   publishers.oci-image.app.aliases = lib.mkForce [ "pr{var.pr}" ];
-  # Only if the release also declares publishers.npm.lib:
-  publishers.npm.lib.tag = "pr{var.pr}";
 });
 ```
 
-In CI, derive the version from the commit and publish:
+The images come from the store paths of the flake, as for a release. Packages for other
+repositories are often the point of such builds. Say the release also publishes a Python package
+`lib`: a package carries its version in its archive, so build the wheel in an earlier job with the
+version of the run and hand it over with `--artifact`. The profile needs nothing for it, since PyPI
+has no dist-tags. `version describe` gives the version in both spellings; PEP 440 has no room for
+the label, so the wheel is `lib-1.3.0.dev….whl`, without `pr123`:
 
 ```console
 $ version=$(presswerk version describe --label pr123 HEAD)
-$ presswerk publish --impure -p pr --var pr=123 --version "$version" HEAD
+$ python_version=$(presswerk version describe --format pep440 HEAD)
 ```
 
-The images come from the store paths of the flake, as for a release. A package whose version is
-part of its archive, such as the npm tarball, must carry that version, so build it with that version
-in an earlier job and hand it over with `--artifact`:
+A Python file carries no version Presswerk can use, so the run takes it from
+[`--version`](#options):
 
 ```console
-$ presswerk publish --impure -p pr --var pr=123 \
-    --artifact npm.lib=./lib-1.3.0-pr123.1795962612.g0123abc.tgz \
-    HEAD
+$ presswerk publish --impure -p pr --var pr=123 --version "$version" \
+    --artifact python.lib=./dist/lib-$python_version-py3-none-any.whl HEAD
 ```
 
 Run the builds of one pull request one at a time, with its own concurrency group in CI. OCI aliases
-only move forward, but a concurrent run can still interleave between reading and writing one, and
-npm sets its dist-tag with every upload: without the group, an older build that finishes last
-moves `pr123` back.
+only move forward, but a concurrent run can still interleave between reading and writing one.
 
 ### A repository that only publishes its main branch
 
