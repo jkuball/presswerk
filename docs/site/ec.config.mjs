@@ -174,9 +174,33 @@ function matchOption(options, path) {
 }
 
 /**
+ * The names that a code block passes to `mkRelease` as release modules: `mkRelease release`, or
+ * `imports = [ release ]` inside a `mkRelease { … }` call.
+ */
+function releaseModuleNames(lines) {
+  const names = new Set();
+  // The brace depth inside a `mkRelease { … }` call; null outside one.
+  let depth = null;
+  for (const { text } of lines) {
+    for (const passed of text.matchAll(/\bmkRelease\s+([A-Za-z_][\w'-]*)/g)) names.add(passed[1]);
+    if (depth === null) {
+      if (/\bmkRelease\s*\{/.test(text)) depth = 0;
+      else continue;
+    }
+    const imports = /\bimports\s*=\s*\[([^\]]*)\]/.exec(text);
+    if (imports) for (const name of imports[1].match(/[A-Za-z_][\w'-]*/g) ?? []) names.add(name);
+    depth += (text.match(/\{/g) ?? []).length - (text.match(/\}/g) ?? []).length;
+    if (depth <= 0) depth = null;
+  }
+  return names;
+}
+
+/**
  * Link release options in Nix code to the options reference, filtered to the option. Only attributes set inside a
  * `mkRelease { … }` call are linked, with the paths of enclosing attribute sets taken into
- * account, so a `version` attribute of a package elsewhere in the flake stays plain. A block marked
+ * account, so a `version` attribute of a package elsewhere in the flake stays plain. An attribute
+ * set that the block passes to `mkRelease` as a module, such as `release = { … }` with
+ * `mkRelease release` or `imports = [ release ]`, is a release module, too. A block marked
  * `presswerk-module` is a release module, or part of one, as a whole.
  */
 function optionLinks() {
@@ -188,9 +212,15 @@ function optionLinks() {
         if (codeBlock.language !== 'nix' || options.length === 0) return;
         // The attribute set paths currently open inside the release declaration; null outside it.
         let scopes = /(?:^|\s)presswerk-module(?:\s|$)/.test(codeBlock.meta) ? [[]] : null;
+        const modules = releaseModuleNames(codeBlock.getLines());
         for (const line of codeBlock.getLines()) {
           const text = line.text;
           if (scopes === null) {
+            const module = /^\s*([A-Za-z_][\w'-]*)\s*=\s*\{\s*$/.exec(text);
+            if (module && modules.has(module[1])) {
+              scopes = [[]];
+              continue;
+            }
             const call = /\bmkRelease\b/.exec(text);
             if (!call) continue;
             line.addAnnotation(
