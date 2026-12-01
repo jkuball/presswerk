@@ -48,9 +48,9 @@ as `{major}.{minor}`: it names the newest release of a line, and only a release 
 
 ## Profiles
 
-`--profile <name>` (`-p`) publishes the flake output `presswerk.<name>`, and without it `--impure`
-publishes `presswerk.default`. A profile is another call of `lib.mkRelease`. It shares the release
-through `imports` and overrides it with the usual module priorities:
+A profile is a declaration made for impure publication: another call of `lib.mkRelease`, published
+as the flake output `presswerk.<name>` and selected with `--profile <name>` (`-p`). It shares the
+release through `imports` and overrides it with the usual module priorities:
 
 ```nix title="flake.nix"
 let
@@ -94,6 +94,8 @@ in
 `presswerk publish --impure -p snapshot --var channel=nightly` then publishes the image under its
 version, moves the alias `snapshot-nightly` to it, and uploads the npm package with the dist-tag
 `snapshot`.
+
+Without `--profile`, `publish --impure` uses `presswerk.default`, like every other command.
 
 The module system cannot remove what an import declares, so every publisher has
 [`enable`](/reference/options/), `true` by default. A disabled publisher is left out of the
