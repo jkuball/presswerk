@@ -232,7 +232,7 @@ in
         grep -q 'href="/reference/options/?filter=publishers.oci-helm.%3Cname%3E.chart" class="pw-code-link"' "$site/reference/publishers/oci-helm/index.html"
         grep -q 'href="/reference/options/?filter=publishers.python.%3Cname%3E.distributions" class="pw-code-link"' "$site/reference/publishers/python/index.html"
         # A release module passed to mkRelease by name, the guide's `let release = { … }`, links its options too.
-        grep -q 'href="/reference/options/?filter=publishers.npm.%3Cname%3E.registry" class="pw-code-link"' "$site/guide/impure-publication/index.html"
+        grep -q 'href="/reference/options/?filter=publishers.github-release.%3Cname%3E.repository" class="pw-code-link"' "$site/guide/impure-publication/index.html"
         grep -q 'id="publishers.github-release.name.token.env"' "$site/reference/options/index.html"
         ! grep -q 'id="publishers.oci"' "$site/reference/options/index.html"
         grep -q '^# Reproducible releases for Nix flakes$' "$site/index.md"

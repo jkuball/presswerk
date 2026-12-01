@@ -69,13 +69,6 @@ release through `imports` and overrides it with the usual module priorities:
           username.env = "GITHUB_ACTOR";
           password.env = "GITHUB_TOKEN";
         };
-        publishers.npm.lib = {
-          name = "@owner/lib";
-          package = self.packages.x86_64-linux.lib-tarball;
-          registry = "https://registry.npmjs.org";
-          access = "public";
-          token.env = "NPM_TOKEN";
-        };
       };
     in
     {
@@ -85,18 +78,15 @@ release through `imports` and overrides it with the usual module priorities:
         imports = [ release ];
         impure = true;
         publishers.github-release.default.enable = false;
+        # Replaces latest, kept for releases, and {major}, which only a release may move.
         publishers.oci-image.app.aliases = lib.mkForce [ "snapshot-{var.channel}" ];
-        publishers.npm.lib.tag = "snapshot";
       };
     };
 }
 ```
 
 `presswerk publish --impure -p snapshot --var channel=nightly` then publishes the image under its
-version, moves the alias `snapshot-nightly` to it, and uploads the npm package with the dist-tag
-`snapshot`. The profile replaces the aliases `latest` and `{major}` with `lib.mkForce`: `{major}`
-follows part of the version, which only a release may move, and `latest` stays with the releases
-by choice, so their users never get a snapshot.
+version and moves the alias `snapshot-nightly` to it.
 
 Without `--profile`, `publish --impure` uses `presswerk.default`, like every other command.
 
@@ -142,7 +132,9 @@ Two complete setups show how profiles, options, and CI fit together.
 ### Pull-request builds
 
 A profile `pr` publishes the image of a pull request under its version and moves the alias
-`pr123` to it. Its npm package is uploaded with the dist-tag `pr123`, one per pull request:
+`pr123` to it. Packages for other repositories are often the point of such builds: if the release
+also publishes an npm package `lib`, the profile gives it a dist-tag per pull request, such as
+`pr123`:
 
 ```nix title="flake.nix"
 presswerk.pr = presswerk.lib.mkRelease {
@@ -150,6 +142,7 @@ presswerk.pr = presswerk.lib.mkRelease {
   impure = true;
   publishers.github-release.default.enable = false;
   publishers.oci-image.app.aliases = lib.mkForce [ "pr{var.pr}" ];
+  # Only if the release also declares publishers.npm.lib:
   publishers.npm.lib.tag = "pr{var.pr}";
 };
 ```
@@ -162,7 +155,7 @@ $ presswerk publish --impure -p pr --var pr=123 --version "$version" HEAD
 ```
 
 The images come from the store paths of the flake, as for a release. A package whose version is
-part of its archive, such as an npm tarball, must carry that version, so build it with that version
+part of its archive, such as the npm tarball, must carry that version, so build it with that version
 in an earlier job and hand it over with `--artifact`:
 
 ```console

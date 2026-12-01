@@ -2066,16 +2066,17 @@ in
               username.env = "GITHUB_ACTOR";
               password.env = "GITHUB_TOKEN";
             };
-            publishers.npm.lib = {
-              name = "@owner/lib";
-              package = image;
-              registry = "https://registry.npmjs.org";
-              access = "public";
-              token.env = "NPM_TOKEN";
-            };
+          };
+          # The pull-request example assumes that the release also publishes an npm package.
+          npm.publishers.npm.lib = {
+            name = "@owner/lib";
+            package = image;
+            registry = "https://registry.npmjs.org";
+            access = "public";
+            token.env = "NPM_TOKEN";
           };
           pr = mkBareRelease {
-            imports = [ release ];
+            imports = [ release npm ];
             impure = true;
             publishers.github-release.default.enable = false;
             publishers.oci-image.app.aliases = lib.mkForce [ "pr{var.pr}" ];
@@ -2086,7 +2087,6 @@ in
             impure = true;
             publishers.github-release.default.enable = false;
             publishers.oci-image.app.aliases = lib.mkForce [ "snapshot-{var.channel}" ];
-            publishers.npm.lib.tag = "snapshot";
           };
           main = mkBareRelease {
             sourceRoot = fixtureRoot;
@@ -2114,7 +2114,7 @@ in
           };
           snapshot = {
             aliases = snapshot.publishers.oci-image.app.aliases;
-            npmTag = snapshot.publishers.npm.lib.tag;
+            publishers = publishers snapshot;
           };
           main = { inherit (main) impure; tags = main.publishers.oci-image.app.tags; };
         };
@@ -2128,7 +2128,7 @@ in
         };
         snapshot = {
           aliases = [ "snapshot-{var.channel}" ];
-          npmTag = "snapshot";
+          publishers = { cargo = [ ]; github-release = [ ]; npm = [ ]; oci-helm = [ ]; oci-image = [ "app" ]; python = [ ]; };
         };
         main = { impure = true; tags = [ ]; };
       };
