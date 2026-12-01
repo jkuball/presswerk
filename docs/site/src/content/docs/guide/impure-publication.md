@@ -112,22 +112,20 @@ These options are only valid with `--impure`:
   left out when an `--artifact` file already carries the version, such as an npm tarball, a crate,
   or a Helm chart, and must match them otherwise. OCI images and Python files carry no version
   Presswerk can use, so a profile with only those needs `--version`.
-- `--var <key>=<value>`: fills the placeholder `{var.<key>}`, such as `snapshot-{var.channel}`
-  with `--var channel=nightly`. Placeholders
-  work only in the names that move with a build: OCI image `tags` and `aliases`, npm `tag` and
-  `aliases`, and claims. Anywhere else, such as a repository, a registry, a credential, or a path,
-  a placeholder fails the run. Every placeholder needs a value and every value a placeholder; the
-  publisher checks the result as usual, such as an OCI tag for its allowed characters.
-- `--artifact <publisher>=<path>`: replaces the store paths of one publisher with a file produced
-  elsewhere, such as by a packaging job earlier in CI. A Python publisher takes several. Presswerk
-  reads only the version embedded in each archive: `METADATA` of a wheel, `PKG-INFO` of an sdist,
-  `package.json` of an npm tarball, `Cargo.toml` of a crate, and `Chart.yaml` of a Helm chart. All
-  of them must carry the same version, compared in PEP 440 for Python, and `--version`, if given,
-  too. An OCI image publisher with one platform takes the image archive; its version annotation
-  comes from the run. The publisher checks the files as it checks its store paths, such as the
-  package name of an npm tarball. Presswerk adds a read-only copy of the files to the Nix store,
-  so they are named by their contents: a retry with the same files from another workspace
-  changes nothing, other bytes under the same version fail, and a file is never run as a program.
+- `--var <key>=<value>`: fills the placeholder `{var.<key>}`, so the alias `snapshot-{var.channel}`
+  becomes `snapshot-nightly` with `--var channel=nightly`. Placeholders work in claims and in the
+  fields a publisher allows them in, such as the tags and aliases of an OCI image; each publisher's
+  reference names its fields. Anywhere else, such as in a repository, a registry, a credential, or
+  a path, they fail the run, and so does a placeholder without a value or a value no placeholder
+  uses. The result must still be a valid name for its publisher.
+- `--artifact <publisher>=<path>`: publishes a file produced elsewhere, such as by a packaging job
+  earlier in CI, instead of the store paths the profile declares for that publisher; repeat it for
+  a publisher that takes several files. Presswerk reads only the version a file carries, and all
+  versions must agree with each other and with `--version`. Otherwise the publisher treats the file
+  like one of its store paths, checks included. Each publisher's reference says which files it
+  takes and where it reads their version; a publisher that takes none fails the run. Presswerk
+  copies every file into the Nix store first, so a retry with the same bytes changes nothing, even
+  from another workspace, and other bytes under the same version fail.
 
 ## Builds of a pull request
 

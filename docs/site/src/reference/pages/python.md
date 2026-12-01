@@ -160,6 +160,20 @@ Presswerk reads the simple API anonymously and sends the credentials there only 
 for them, as pip does. So `plan` and `prepare` need no credentials for a public index such as PyPI,
 and its upload token never reaches the simple API.
 
+## Impure publication
+
+[`presswerk publish --impure`](/guide/impure-publication/) uploads the distributions under the
+PEP 440 spelling of the run's version. That works only for a version from
+`presswerk version describe`, such as `1.3.0.dev1795962612001194684`: the other pre-releases a
+Python publisher can spell, `alpha`, `beta`, and `rc`, are those of `prepare --pre`, which an
+impure publication never takes.
+
+- **Placeholders:** none of its options take `{var.<key>}`.
+- **Artifacts:** `--artifact python.<name>=<path>` takes a wheel (`.whl`) or an sdist (`.tar.gz`);
+  repeat it for every distribution. Presswerk reads each version from `Version` in its `METADATA`
+  or `PKG-INFO` and compares it with the version of the run in PEP 440. A Python file never names
+  the version, so `--version` is required.
+
 ## Options
 
 <!-- reference:options -->

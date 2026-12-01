@@ -117,6 +117,13 @@ one. The very first release, and a release whose predecessor declared no GitHub 
 can be planned and prepared without it. In GitHub Actions, the token needs the
 `contents: write` permission to publish.
 
+## Impure publication
+
+A GitHub Release needs a Git tag, which
+[`presswerk publish --impure`](/guide/impure-publication/) never pushes, so a GitHub Release
+publisher fails such a run before anything is written. Disable it in a profile with
+`enable = false`. It takes no `{var.<key>}` placeholders and no `--artifact`.
+
 ## Options
 
 <!-- reference:options -->

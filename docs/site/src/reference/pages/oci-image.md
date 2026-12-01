@@ -90,13 +90,6 @@ stays at `2.0.0`. A tagged pre-release moves no alias, and an alias that points 
 without a version annotation was pushed by something else and stays as well. An alias left alone is
 reported as `kept`.
 
-Under [`presswerk publish --impure`](/guide/impure-publication/), the pre-release moves the aliases
-of its profile by the same rule, so an older build that finishes after a newer one leaves the alias
-at the newer one. Aliases there may use the `{var.<key>}` placeholders filled by `--var`, such as
-`pr{var.pr}`, and must not use `{major}`, `{minor}`, or `{patch}`. A declaration with
-[`impure = true`](/reference/options/#impure) may set `tags = [ ]`, so the publisher pushes nothing
-but its aliases, such as `latest` for every build of the main branch.
-
 The one exception is the first release after [adopting a project](/guide/adoption/#oci-image-aliases): if
 its release commit trusts a predecessor, an alias without a version annotation moves when it points
 to the same digest as one of the predecessor's `tags` in the same repository. It is reported as
@@ -169,6 +162,23 @@ Common registries take these credentials:
   needs the `packages: write` permission.
 - **Google Artifact Registry:** `username.value = "oauth2accesstoken";` and an access token, such
   as from `gcloud auth print-access-token`.
+
+## Impure publication
+
+Under [`presswerk publish --impure`](/guide/impure-publication/), the pre-release moves the aliases
+of its profile by the same rule, so an older build that finishes after a newer one leaves an alias
+at the newer one. An alias that uses `{major}`, `{minor}`, or `{patch}` fails the run.
+
+- **Placeholders:** `tags` and `aliases` may use `{var.<key>}`, such as `snapshot-{var.channel}`.
+- **Artifacts:** `--artifact oci-image.<name>=<path>` takes one Docker image archive, gzip- or
+  zstd-compressed or not, for a publisher with exactly one platform; the declared platform must
+  match the image. Presswerk reads no version from it and annotates the index with the version of
+  the run. The copy in the store is never executable, so an image executable such as the output of
+  `streamLayeredImage` cannot be given this way.
+- **Aliases only:** a declaration with [`impure = true`](/reference/options/#impure) may set
+  `tags = [ ]`, so the publisher pushes nothing but its aliases, such as `latest` for every build
+  of the main branch. The publication is complete once every alias points to it or stays at a
+  higher version.
 
 ## Options
 

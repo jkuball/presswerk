@@ -84,8 +84,9 @@ Every field is required unless noted otherwise, and unknown fields are rejected.
   `python` may be missing in older declarations. A Python publisher has the project `name`, the
   absolute store path of its `distributions` directory, a `repositoryUrl` and an `indexUrl`, and a
   `username` and a `password` credential.
-  Any string of a publisher may contain a `{var.<key>}` placeholder, which only
-  `presswerk publish --impure --var <key>=<value>` fills; every other command refuses it. A
+  Claim keys and the fields that a publisher's reference names may contain a `{var.<key>}`
+  placeholder, which only `presswerk publish --impure --var <key>=<value>` fills; every other
+  command refuses it, and a placeholder in any other field fails. A
   publisher with `enable = false` in the release options is left out, together with the `after`
   edges that name it.
 - `impure`: optional, and present only as `true`. The declaration is only for
