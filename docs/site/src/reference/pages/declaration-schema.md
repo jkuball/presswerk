@@ -85,8 +85,9 @@ Every field is required unless noted otherwise, and unknown fields are rejected.
   absolute store path of its `distributions` directory, a `repositoryUrl` and an `indexUrl`, and a
   `username` and a `password` credential.
   Claim keys and the fields that a publisher's reference names may contain a `{var.<key>}`
-  placeholder, which only `presswerk publish --impure --var <key>=<value>` fills; every other
-  command refuses it, and a placeholder in any other field fails. A
+  placeholder, which only `presswerk publish --impure --var <key>=<value>` fills, and a placeholder
+  in any other field fails it. `plan`, `prepare`, and `publish` without `--impure` refuse every
+  placeholder; `version describe` reads no publisher. A
   publisher with `enable = false` in the release options is left out, together with the `after`
   edges that name it.
 - `impure`: optional, and present only as `true`. The declaration is only for

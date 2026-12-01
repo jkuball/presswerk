@@ -163,16 +163,17 @@ and its upload token never reaches the simple API.
 ## Impure publication
 
 [`presswerk publish --impure`](/guide/impure-publication/) uploads the distributions under the
-PEP 440 spelling of the run's version. That works only for a version from
-`presswerk version describe`, such as `1.3.0.dev1795962612001194684`: the other pre-releases a
-Python publisher can spell, `alpha`, `beta`, and `rc`, are those of `prepare --pre`, which an
-impure publication never takes.
+PEP 440 spelling of the run's version. That works only for a SemVer version in the form of
+`presswerk version describe`, such as `1.3.0-dev.1795962612.g0123abc…`, which Python spells
+`1.3.0.dev1795962612001194684`: the other pre-releases a Python publisher can spell, `alpha`,
+`beta`, and `rc`, are those of `prepare --pre`, which an impure publication never takes.
 
 - **Placeholders:** none of its options take `{var.<key>}`.
 - **Artifacts:** `--artifact python.<name>=<path>` takes a wheel (`.whl`) or an sdist (`.tar.gz`);
   repeat it for every distribution. Presswerk reads each version from `Version` in its `METADATA`
   or `PKG-INFO` and compares it with the version of the run in PEP 440. A Python file never names
-  the version, so `--version` is required.
+  the version: it comes from `--version` or from an artifact of another publisher that carries a
+  SemVer version, such as an npm tarball.
 
 ## Options
 
