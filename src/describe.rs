@@ -9,6 +9,7 @@ use crate::analysis::{Analyzer, Bump, CommitRange, next_version};
 use crate::declaration::Purity;
 use crate::evaluation::{EvaluatedReleaseDeclaration, ReleaseDeclarationEvaluator};
 use crate::pep440;
+use crate::prerelease::PreReleaseIdentifier;
 use anyhow::{Context, Result, bail};
 use git2::{Oid, Repository};
 use semver::{BuildMetadata, Prerelease, Version};
@@ -120,9 +121,19 @@ fn label(options: &DescribeOptions) -> Result<&str> {
                     "label {label:?} is no SemVer pre-release identifier: use ASCII letters, digits, and hyphens, without dots, and no leading zero in a number"
                 );
             }
+            if let Some(identifier) = prepared_identifier(label) {
+                bail!(
+                    "label {label:?} is the pre-release identifier {identifier} that `prepare --pre` uses; a described version must never take the name of a release, so choose another label"
+                );
+            }
             Ok(label)
         }
     }
+}
+
+/// The identifier of `prepare --pre` that `label` is, decided by the same parser as `--pre`.
+fn prepared_identifier(label: &str) -> Option<PreReleaseIdentifier> {
+    <PreReleaseIdentifier as clap::ValueEnum>::from_str(label, false).ok()
 }
 
 fn is_identifier(identifier: &str) -> bool {
@@ -244,7 +255,11 @@ pub fn pep440_spelling(version: &Version) -> Option<String> {
     let hex = sha
         .bytes()
         .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-    if !is_identifier(label) || !matches!(sha.len(), 40 | 64) || !hex {
+    if !is_identifier(label)
+        || prepared_identifier(label).is_some()
+        || !matches!(sha.len(), 40 | 64)
+        || !hex
+    {
         return None;
     }
     if seconds.is_empty() || !seconds.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -401,6 +416,29 @@ mod tests {
         ] {
             let version = Version::parse(&version).unwrap();
             assert_eq!(pep440_spelling(&version), None, "{version}");
+        }
+    }
+
+    #[test]
+    fn refuses_the_identifiers_of_prepare_pre_as_labels() {
+        for identifier in [
+            PreReleaseIdentifier::Alpha,
+            PreReleaseIdentifier::Beta,
+            PreReleaseIdentifier::Rc,
+        ] {
+            let options = DescribeOptions {
+                label: Some(identifier.as_str().into()),
+                format: Format::Semver,
+                analyze: true,
+            };
+            let error = label(&options).unwrap_err().to_string();
+            assert!(error.contains("prepare --pre"), "{error}");
+            let version = Version::parse(&format!("1.3.0-{identifier}.1795962612.g{SHA}")).unwrap();
+            assert_eq!(pep440_spelling(&version), None, "{identifier}");
+        }
+        // Only the exact identifiers, as `--pre` parses them.
+        for other in ["RC", "rc1", "release", "pre", "dev"] {
+            assert!(prepared_identifier(other).is_none(), "{other}");
         }
     }
 

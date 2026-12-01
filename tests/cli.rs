@@ -1269,6 +1269,53 @@ fn publish_impure_checks_everything_before_writing_anything() {
     assert_eq!(repository.git(["tag", "--list"]), "");
 }
 
+#[test]
+fn plan_and_prepare_a_release_candidate() {
+    let repository = release_repository();
+
+    let plan = presswerk_in(repository.path(), &["plan", "--pre", "rc"]);
+    let stdout = String::from_utf8_lossy(&plan.stdout);
+    assert!(
+        plan.status.success(),
+        "{}",
+        String::from_utf8_lossy(&plan.stderr)
+    );
+    assert!(stdout.contains("next version       0.1.0-rc.1"), "{stdout}");
+    assert!(
+        stdout.contains("Run `presswerk prepare --pre rc` to commit 0.1.0-rc.1."),
+        "{stdout}"
+    );
+
+    let prepared = presswerk_in(repository.path(), &["prepare", "--pre", "rc"]);
+    let stdout = String::from_utf8_lossy(&prepared.stdout);
+    assert!(
+        prepared.status.success(),
+        "{}",
+        String::from_utf8_lossy(&prepared.stderr)
+    );
+    assert!(stdout.starts_with("Preparing v0.1.0-rc.1 on "), "{stdout}");
+    assert!(
+        repository
+            .git(["show", "HEAD:Cargo.toml"])
+            .contains("version = \"0.1.0-rc.1\"")
+    );
+}
+
+#[test]
+fn prepare_refuses_an_unknown_pre_release_identifier() {
+    let output = presswerk(&["prepare", "--pre", "preview"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("invalid value 'preview' for '--pre <ID>'"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("[possible values: alpha, beta, rc]"),
+        "{stderr}"
+    );
+}
+
 fn committer_seconds(repository: &GitRepo, revision: &str) -> String {
     repository.git(["log", "-1", "--format=%ct", revision])
 }
@@ -1430,4 +1477,16 @@ fn publish_impure_works_in_a_shallow_clone() {
         stderr.contains("for publishers.oci-image.image.password is not set"),
         "{stderr}"
     );
+}
+
+#[test]
+fn version_describe_refuses_the_identifiers_of_prepare_pre_as_labels() {
+    for label in ["alpha", "beta", "rc"] {
+        let output = presswerk(&["version", "describe", "--label", label]);
+
+        assert!(!output.status.success(), "{label}");
+        assert!(output.stdout.is_empty(), "{label}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("`prepare --pre` uses"), "{stderr}");
+    }
 }

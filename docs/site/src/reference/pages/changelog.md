@@ -4,7 +4,9 @@ files. Publishers use that section as the release notes.
 The new section goes above the newest version section. When the changelog has no heading in the
 declared [heading](#heading) format, such as one written by another tool, the section goes above its
 first level-2 heading of any format, or at the end when it has none. A missing changelog is created
-with a `# Changelog` title.
+with a `# Changelog` title. A pre-release section lists the commits since the previous release; the
+final release of a [pre-release series](/guide/model/#pre-releases) lists every commit since the
+last final release, above the pre-release sections.
 
 ## Path
 
@@ -97,6 +99,12 @@ The configuration file is now `presswerk.toml`; see the migration below.
 it gets commit-derived notes alone. The
 text does not cause a release by itself, the commit analysis decides. `presswerk plan` shows it in
 the notes preview.
+
+In a [pre-release series](/guide/model/#pre-releases), the text stays with the release it was
+prepared with. The final release's section covers the commits of the whole series, but its
+`unreleased` text is only what is under the heading when the final release is prepared. A template
+that renders only `{{ unreleased }}` can therefore produce empty notes for a final release prepared
+right after a pre-release.
 
 ## Template
 

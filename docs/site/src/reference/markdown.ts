@@ -104,7 +104,11 @@ function argumentList(title: string, argumentsOrOptions: CliArgument[]): string[
     `${title}:`,
     '',
     ...argumentsOrOptions.map((argument) => {
-      const details = [argument.help ? `${argument.help}.` : '', argument.defaults.length ? `Default: ${argument.defaults.map(code).join(', ')}.` : '']
+      const details = [
+        argument.help ? `${argument.help}.` : '',
+        argument.possibleValues.length ? `Values: ${argument.possibleValues.map(code).join(', ')}.` : '',
+        argument.defaults.length ? `Default: ${argument.defaults.map(code).join(', ')}.` : '',
+      ]
         .filter(Boolean)
         .join(' ');
       return `- ${code(argumentSignature(argument))}${details ? `: ${details}` : ''}`;

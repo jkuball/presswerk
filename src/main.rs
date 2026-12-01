@@ -58,12 +58,16 @@ fn run() -> Result<bool> {
 
     let mut successful = true;
     match command {
-        Command::Plan { trust_predecessor } => {
+        Command::Plan {
+            pre,
+            trust_predecessor,
+        } => {
             let dirty = is_worktree_dirty(".")?;
             let plan = build_head_release_plan(
                 ".",
                 &GitCliffAnalyzer,
                 trusted_predecessor(trust_predecessor.as_deref())?,
+                pre,
             )?;
             if dirty {
                 errln!(
@@ -74,12 +78,16 @@ fn run() -> Result<bool> {
             print_warnings(&plan);
             out!("{}", render_plan(&plan));
         }
-        Command::Prepare { trust_predecessor } => {
+        Command::Prepare {
+            pre,
+            trust_predecessor,
+        } => {
             let dirty = is_worktree_dirty(".")?;
             let plan = build_head_preparation_plan(
                 ".",
                 &GitCliffAnalyzer,
                 trusted_predecessor(trust_predecessor.as_deref())?,
+                pre,
             )?;
             if dirty {
                 errln!(

@@ -1,4 +1,5 @@
 use crate::describe::Format;
+use crate::prerelease::PreReleaseIdentifier;
 use clap::{ArgAction, CommandFactory, Parser, Subcommand};
 use serde::Serialize;
 use std::num::NonZeroUsize;
@@ -14,12 +15,18 @@ pub struct Cli {
 pub enum Command {
     /// Show the release that would be prepared without writing anything.
     Plan {
+        /// Plan a pre-release with this identifier, such as `1.4.0-rc.1`. The commits still decide which number is bumped. A series moves only forward from alpha to beta to rc.
+        #[arg(long, value_name = "ID")]
+        pre: Option<PreReleaseIdentifier>,
         /// Trust one exact previous release whose declaration this CLI cannot read: one released by another tool, or with an unsupported schema version. Like the `trustedPredecessor` option; if both are given, they must name the same release.
         #[arg(long, value_name = "TAG=SHA")]
         trust_predecessor: Option<String>,
     },
     /// Create a release commit from the committed HEAD tree.
     Prepare {
+        /// Make the release a pre-release with this identifier, such as `1.4.0-rc.1`. The commits still decide which number is bumped. A series moves only forward from alpha to beta to rc; without `--pre`, `prepare` promotes a series to its final release.
+        #[arg(long, value_name = "ID")]
+        pre: Option<PreReleaseIdentifier>,
         /// Trust one exact previous release whose declaration this CLI cannot read: one released by another tool, or with an unsupported schema version. Like the `trustedPredecessor` option; if both are given, they must name the same release.
         #[arg(long, value_name = "TAG=SHA")]
         trust_predecessor: Option<String>,
@@ -68,7 +75,7 @@ pub enum Command {
 pub enum VersionCommand {
     /// Describe a commit as a version that sorts above the last release.
     Describe {
-        /// The SemVer pre-release label, a single identifier; `dev` if not given. Not valid with `--format pep440`.
+        /// The SemVer pre-release label, a single identifier; `dev` if not given. Not valid with `--format pep440`, and never an identifier of `prepare --pre`, such as `rc`.
         #[arg(long, value_name = "LABEL")]
         label: Option<String>,
         /// How to spell the version: `semver` as `<base>-<label>.<seconds>.g<sha>`, `pep440` as `<base>.dev<N>`.
@@ -105,6 +112,8 @@ pub struct ArgumentReference {
     pub value_names: Vec<String>,
     pub required: bool,
     pub defaults: Vec<String>,
+    /// The only values an option accepts, such as the identifiers of `--pre`.
+    pub possible_values: Vec<String>,
     pub help: Option<String>,
 }
 
@@ -167,6 +176,16 @@ fn argument_reference(argument: &clap::Arg) -> ArgumentReference {
             .iter()
             .map(|value| value.to_string_lossy().into_owned())
             .collect(),
+        possible_values: if takes_value {
+            argument
+                .get_possible_values()
+                .iter()
+                .filter(|value| !value.is_hide_set())
+                .map(|value| value.get_name().to_owned())
+                .collect()
+        } else {
+            Vec::new()
+        },
         help: argument.get_help().map(ToString::to_string),
     }
 }

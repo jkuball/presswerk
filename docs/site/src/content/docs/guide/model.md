@@ -109,11 +109,57 @@ versions, is described under [Version levels](/reference/analyzers/#version-leve
 How publication proceeds step by step, and what it does with existing releases, is described in the
 [GitHub Release publisher](/reference/publishers/github-release/#behavior) reference.
 
+## Pre-releases
+
+Pre-releases such as `1.4.0-rc.1` are ordinary releases on the release branch. They get release
+commits, tags, and publication like any other version, and revert, republishing, and the tag as
+lock work unchanged.
+
+How `prepare` is called decides whether the result is a pre-release; commit analysis still decides
+which number is bumped. `prepare --pre <id>` prepares a pre-release, and `prepare` without `--pre`
+promotes a series to its final release:
+
+| Call | Analysis | Result |
+| --- | --- | --- |
+| `prepare --pre rc` | minor | `1.3.0` → `1.4.0-rc.1` |
+| `prepare --pre rc` | patch | `1.4.0-rc.1` → `1.4.0-rc.2` |
+| `prepare --pre rc` | major | `1.4.0-rc.2` → `2.0.0-rc.1` |
+| `prepare` | up to minor since `v1.3.0` | `1.4.0-rc.2` → `1.4.0` |
+| `prepare` | major since `v1.3.0` | `1.4.0-rc.2` → `2.0.0` |
+
+During a series, the analysis covers the whole range since the last final release, the series
+base. The resulting version is the higher of the series' current target (`1.4.0`) and what the
+analysis requires from the series base (`1.3.0`). A breaking change that lands after `rc.2`
+therefore leads to `2.0.0-rc.1` or `2.0.0`, never to `1.4.0`.
+
+`--pre` takes the identifiers `alpha`, `beta`, and `rc`, and moves through them only forward:
+`prepare --pre beta` on `1.4.0-alpha.3` prepares `1.4.0-beta.1`, while going back from `rc` to
+`beta` or `alpha`, or from `beta` to `alpha`, fails. Moving on to a later identifier, like the
+promotion to the final release, needs no new commit. Another pre-release with the same identifier
+needs a release-worthy commit since the previous one, so running `prepare --pre rc` on every push
+prepares a candidate only when something changed. These limits apply only to what `--pre`
+prepares: `publish` accepts any valid SemVer successor, and `prepare` without `--pre` promotes any
+pre-release, such as a hand-made `1.4.0-preview.1`, to its final version.
+
+Each pre-release gets its own changelog section with the commits since the previous release. The
+final release gets a section over the whole series since the series base, above the pre-release
+sections, which stay in the changelog. Only the notes generated from commits cover the whole series:
+hand-written [unreleased notes](/reference/changelog/#unreleased-notes) stay with the release they
+were prepared with, and the final release gets only what is under the unreleased heading when it is
+prepared. Publishers mark pre-releases as such: the GitHub Release is a pre-release and never the
+latest one, and no OCI alias moves to a pre-release.
+
+Pre-releases on separate branches would leave the release branch's committed version behind, so
+the next release there would propose the same version again. Prepare them on the release branch
+instead. Whatever is merged during a series ends up in its next pre-release and in the final
+release; a freeze is your team's own choice.
+
 ## Describe commits as versions
 
-A build of a commit that is no release, such as a pull-request build, still needs a version for its
-artifacts. `presswerk version describe` derives one from the commit, like `git describe`, but
-counting forward so that it sorts above the last release:
+A build of a commit that is no release, such as a pull-request build, may want to name its artifacts
+with a version that orders them among the releases and each other. For that case,
+`presswerk version describe` derives a version from the commit, like `git describe`, but counting
+forward so that it sorts above the last release:
 
 ```console
 $ presswerk version describe --label pr123
@@ -128,10 +174,11 @@ the patch bump and says so on standard error; standard output carries only the v
 pre-release, such as `1.4.0-rc.2`, gives a base above its core, `1.4.1` at least.
 
 The SemVer spelling adds the label (`dev` if not given), the committer time of the commit in
-seconds, and its full SHA. The PEP 440 spelling has no room for a label and appends `.devN`, with
-`N` the commit seconds × 10⁹ plus the first seven hex digits of the SHA. Both derive from the commit
-and its history alone, never from the current clock, so the same revision always gives the same
-version.
+seconds, and its full SHA. The label is never one of the identifiers of `prepare --pre`, such as
+`rc`, so a described version never takes a name that a [pre-release](#pre-releases) needs. The
+PEP 440 spelling has no room for a label and appends `.devN`, with `N` the commit seconds × 10⁹
+plus the first seven hex digits of the SHA. Both derive from the commit and its history alone,
+never from the current clock, so the same revision always gives the same version.
 
 Analysis needs the full history and the tag of the committed version, so `describe` fails in a
 shallow clone or without that tag. `--no-analyze` takes the committed version plus one patch
