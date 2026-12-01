@@ -201,4 +201,4 @@ $ presswerk publish --impure --version "$(presswerk version describe --label mai
 ```
 
 `latest` moves to the newest build only: a build of an older commit that finishes later leaves it
-alone. Without `impure = true`, an OCI image publisher needs at least one tag with `{version}`.
+alone.
