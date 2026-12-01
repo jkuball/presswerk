@@ -9,7 +9,7 @@ A release is determined by its commit: `prepare` writes the version and notes in
 commit, and `publish` tags exactly that commit. Some things you want to publish are not releases,
 such as the build of a pull request, the documentation of a pull request, or the newest build of
 the main branch. `presswerk publish --impure` publishes them with the same publishers and the same
-checks, without making them releases.
+checks, and leaves your releases untouched.
 
 An impure publication:
 
