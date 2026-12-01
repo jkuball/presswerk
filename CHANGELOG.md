@@ -21,8 +21,8 @@
 - ✨ `impure = true` marks a declaration as only for `publish --impure`, and only such a declaration
   may have an OCI image publisher without tags that moves nothing but its aliases.
 - ✨ Every publisher has an `enable` option, so a profile can leave out a publisher it imports.
-- 📝 A guide shows impure publication with profiles, with recipes for pull requests, their
-  documentation, and a repository that only publishes its main branch.
+- 📝 A guide shows impure publication with profiles, with examples for pull-request builds and a
+  repository that only publishes its main branch.
 
 ## [0.23.2] - 2026-11-25
 

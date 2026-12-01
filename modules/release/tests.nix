@@ -2092,20 +2092,6 @@ in
             publishers.npm.lib.tag = lib.mkForce "snapshot";
             publishers.npm.lib.aliases = lib.mkForce [ ];
           };
-          docs = mkBareRelease {
-            imports = [ release ];
-            impure = true;
-            publishers.github-release.default.enable = false;
-            publishers.oci-image.app.enable = false;
-            publishers.npm.lib.enable = false;
-            publishers.oci-image.docs = {
-              repository = "ghcr.io/owner/project-docs";
-              platforms."linux/amd64" = image;
-              aliases = [ "pr{var.pr}" ];
-              username.env = "GITHUB_ACTOR";
-              password.env = "GITHUB_TOKEN";
-            };
-          };
           main = mkBareRelease {
             sourceRoot = fixtureRoot;
             versionFiles.cargo.example.cargoToml = cargoToml;
@@ -2134,7 +2120,6 @@ in
             aliases = snapshot.publishers.oci-image.app.aliases;
             npmTag = snapshot.publishers.npm.lib.tag;
           };
-          docs = publishers docs;
           main = { inherit (main) impure; tags = main.publishers.oci-image.app.tags; };
         };
       expected = {
@@ -2149,7 +2134,6 @@ in
           aliases = [ "snapshot-{var.channel}" ];
           npmTag = "snapshot";
         };
-        docs = { cargo = [ ]; github-release = [ ]; npm = [ ]; oci-helm = [ ]; oci-image = [ "docs" ]; python = [ ]; };
         main = { impure = true; tags = [ ]; };
       };
     };

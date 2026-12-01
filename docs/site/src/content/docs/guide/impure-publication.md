@@ -129,7 +129,11 @@ These options are only valid with `--impure`:
   copies every file into the Nix store first, so a retry with the same bytes changes nothing, even
   from another workspace, and other bytes under the same version fail.
 
-## Builds of a pull request
+## Examples
+
+Two complete setups show how profiles, options, and CI fit together.
+
+### Pull-request builds
 
 A profile `pr` publishes the image of a pull request under its version and moves the alias
 `pr123` to it. Its npm package is uploaded with the dist-tag `pr` and moves no alias:
@@ -168,36 +172,7 @@ interleave. The npm dist-tag `pr` does not move forward only: npm sets it with e
 is last writer wins, unlike the OCI alias `pr123`. Without the concurrency group, an older build
 that finishes after a newer one moves it back.
 
-## Documentation of a pull request
-
-A profile can publish something the release does not publish at all, such as a container image of
-the documentation site that a preview server pulls by its alias. The destination itself cannot
-depend on the pull request: a placeholder in a repository fails, and there is no publisher for a
-static site yet ([#37](https://github.com/jkuball/presswerk/issues/37)).
-
-```nix title="flake.nix"
-presswerk.docs = presswerk.lib.mkRelease {
-  imports = [ release ];
-  impure = true;
-  publishers.github-release.default.enable = false;
-  publishers.oci-image.app.enable = false;
-  publishers.npm.lib.enable = false;
-  publishers.oci-image.docs = {
-    repository = "ghcr.io/owner/project-docs";
-    platforms."linux/amd64" = self.packages.x86_64-linux.docs-image;
-    aliases = [ "pr{var.pr}" ];
-    username.env = "GITHUB_ACTOR";
-    password.env = "GITHUB_TOKEN";
-  };
-};
-```
-
-```console
-$ presswerk publish --impure -p docs --var pr=123 \
-    --version "$(presswerk version describe --label pr123 HEAD)" HEAD
-```
-
-## Publish only the main branch
+### A repository that only publishes its main branch
 
 A repository that never releases, but keeps `latest` at the newest build of its main branch, needs
 neither release commits nor tags. Its declaration is impure, so nothing can release it, and its OCI
