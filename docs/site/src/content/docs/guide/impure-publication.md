@@ -51,38 +51,44 @@ as the flake output `presswerk.<name>` and selected with `--profile <name>` (`-p
 release through `imports` and overrides it with the usual module priorities:
 
 ```nix title="flake.nix"
-let
-  release = {
-    sourceRoot = self.outPath;
-    versionFiles.cargo.app = { };
-    analyzer.gitmoji.enable = true;
-    publishers.github-release.default.repository = "owner/project";
-    publishers.oci-image.app = {
-      repository = "ghcr.io/owner/project";
-      platforms."linux/amd64" = self.packages.x86_64-linux.image;
-      aliases = [ "latest" "{major}" ];
-      username.env = "GITHUB_ACTOR";
-      password.env = "GITHUB_TOKEN";
-    };
-    publishers.npm.lib = {
-      name = "@owner/lib";
-      package = self.packages.x86_64-linux.lib-tarball;
-      registry = "https://registry.npmjs.org";
-      access = "public";
-      token.env = "NPM_TOKEN";
-    };
-  };
-in
 {
-  presswerk.default = presswerk.lib.mkRelease release;
+  # inputs = { … };
 
-  presswerk.snapshot = presswerk.lib.mkRelease {
-    imports = [ release ];
-    impure = true;
-    publishers.github-release.default.enable = false;
-    publishers.oci-image.app.aliases = lib.mkForce [ "snapshot-{var.channel}" ];
-    publishers.npm.lib.tag = "snapshot";
-  };
+  outputs = { self, nixpkgs, presswerk, ... }:
+    let
+      inherit (nixpkgs) lib;
+      release = {
+        sourceRoot = self.outPath;
+        versionFiles.cargo.app = { };
+        analyzer.gitmoji.enable = true;
+        publishers.github-release.default.repository = "owner/project";
+        publishers.oci-image.app = {
+          repository = "ghcr.io/owner/project";
+          platforms."linux/amd64" = self.packages.x86_64-linux.image;
+          aliases = [ "latest" "{major}" ];
+          username.env = "GITHUB_ACTOR";
+          password.env = "GITHUB_TOKEN";
+        };
+        publishers.npm.lib = {
+          name = "@owner/lib";
+          package = self.packages.x86_64-linux.lib-tarball;
+          registry = "https://registry.npmjs.org";
+          access = "public";
+          token.env = "NPM_TOKEN";
+        };
+      };
+    in
+    {
+      presswerk.default = presswerk.lib.mkRelease release;
+
+      presswerk.snapshot = presswerk.lib.mkRelease {
+        imports = [ release ];
+        impure = true;
+        publishers.github-release.default.enable = false;
+        publishers.oci-image.app.aliases = lib.mkForce [ "snapshot-{var.channel}" ];
+        publishers.npm.lib.tag = "snapshot";
+      };
+    };
 }
 ```
 
