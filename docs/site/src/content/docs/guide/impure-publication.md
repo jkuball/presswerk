@@ -88,8 +88,9 @@ in
 
 `presswerk publish --impure -p snapshot --var channel=nightly` then publishes the image under its
 version, moves the alias `snapshot-nightly` to it, and uploads the npm package with the dist-tag
-`snapshot`. The profile replaces the aliases `latest` and `{major}` with `lib.mkForce`, because
-only a release may move those.
+`snapshot`. The profile replaces the aliases `latest` and `{major}` with `lib.mkForce`: `{major}`
+follows part of the version, which only a release may move, and `latest` stays with the releases
+by choice, so their users never get a snapshot.
 
 Without `--profile`, `publish --impure` uses `presswerk.default`, like every other command.
 
@@ -135,7 +136,7 @@ Two complete setups show how profiles, options, and CI fit together.
 ### Pull-request builds
 
 A profile `pr` publishes the image of a pull request under its version and moves the alias
-`pr123` to it. Its npm package is uploaded with the dist-tag `pr`:
+`pr123` to it. Its npm package is uploaded with the dist-tag `pr123`, one per pull request:
 
 ```nix title="flake.nix"
 presswerk.pr = presswerk.lib.mkRelease {
@@ -143,7 +144,7 @@ presswerk.pr = presswerk.lib.mkRelease {
   impure = true;
   publishers.github-release.default.enable = false;
   publishers.oci-image.app.aliases = lib.mkForce [ "pr{var.pr}" ];
-  publishers.npm.lib.tag = "pr";
+  publishers.npm.lib.tag = "pr{var.pr}";
 };
 ```
 
@@ -167,7 +168,7 @@ $ presswerk publish --impure -p pr --var pr=123 \
 Run the builds of one pull request one at a time, with its own concurrency group in CI. OCI aliases
 only move forward, but a concurrent run can still interleave between reading and writing one, and
 npm sets its dist-tag with every upload: without the group, an older build that finishes last
-moves `pr` back.
+moves `pr123` back.
 
 ### A repository that only publishes its main branch
 

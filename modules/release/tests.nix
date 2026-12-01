@@ -2079,7 +2079,7 @@ in
             impure = true;
             publishers.github-release.default.enable = false;
             publishers.oci-image.app.aliases = lib.mkForce [ "pr{var.pr}" ];
-            publishers.npm.lib.tag = "pr";
+            publishers.npm.lib.tag = "pr{var.pr}";
           };
           snapshot = mkBareRelease {
             imports = [ release ];
@@ -2124,7 +2124,7 @@ in
           impure = true;
           publishers = { cargo = [ ]; github-release = [ ]; npm = [ "lib" ]; oci-helm = [ ]; oci-image = [ "app" ]; python = [ ]; };
           aliases = [ "pr{var.pr}" ];
-          npmTag = "pr";
+          npmTag = "pr{var.pr}";
         };
         snapshot = {
           aliases = [ "snapshot-{var.channel}" ];
