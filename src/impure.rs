@@ -1,11 +1,12 @@
 //! `presswerk publish --impure`: publishes something that the commit alone does not determine,
-//! such as the build of a pull request.
+//! such as a build of a branch.
 //!
 //! It never pushes a tag, has no master record, and never enters the release history, so no
 //! predecessor, pending release, or history is checked. Every other check of `publish` applies:
 //! the publishers compare their remote state before anything is written, so a retry with the same
-//! inputs changes nothing and different bytes under the same version fail. The version must be a
-//! SemVer pre-release, so it can never take a name a release needs.
+//! inputs changes nothing and different bytes under the same version fail. The version is a
+//! SemVer pre-release that no release can take: its first identifier is none of those that
+//! `prepare --pre` uses, and no release tag carries it.
 
 use crate::declaration::Purity;
 use crate::evaluation::ReleaseDeclarationEvaluator;

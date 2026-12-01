@@ -1,22 +1,23 @@
 ---
 title: Impure publication
-description: Publish builds that are no release, such as those of a pull request, with publish --impure and profiles.
+description: Publish builds that are no release with publish --impure and profiles.
 sidebar:
   label: Impure publication
 ---
 
 A release is determined by its commit: `prepare` writes the version and notes into a release
 commit, and `publish` tags exactly that commit. Some things you want to publish are not releases,
-such as the build of a pull request, the documentation of a pull request, or the newest build of
-the main branch. `presswerk publish --impure` publishes them with the same publishers and the same
-checks, and leaves your releases untouched.
+such as a build of a branch, its documentation, or the newest build of the main branch.
+`presswerk publish --impure` publishes them with the same publishers and the same checks, and
+leaves your releases untouched.
 
 An impure publication:
 
 - pushes no Git tag, has no release commit, and never enters the release history, so `plan` and
   `prepare` never see it;
-- needs a version that is a SemVer pre-release, such as `1.3.0-pr123.1795962612.g0123abc…`, so it
-  can never take a name a release needs;
+- needs a SemVer pre-release version that no release can take, such as
+  `1.3.0-dev.1795962612.g0123abc…`: its first identifier is none of those `prepare --pre` uses,
+  and no release tag carries it;
 - still compares every publisher's remote state before anything is written, so a retry with the
   same inputs changes nothing and different bytes under the same version fail the run;
 - moves the aliases of its profile, only forward, so an older build that finishes after a newer
@@ -24,7 +25,7 @@ An impure publication:
 
 A publisher that needs a tag, such as the [GitHub Release](/reference/publishers/github-release/),
 fails the run before anything is written. So does an alias that follows part of the version, such
-as `{major}.{minor}`: a pull request must not move the line of a release.
+as `{major}.{minor}`: it names the newest release of a line, and only a release may move it.
 
 ## Profiles
 
@@ -102,9 +103,9 @@ These options are only valid with `--impure`:
   of them must carry the same version, compared in PEP 440 for Python, and `--version`, if given,
   too. An OCI image publisher with one platform takes the image archive; its version annotation
   comes from the run. The publisher checks the files as it checks its store paths, such as the
-  package name of an npm tarball. Presswerk adds a read-only copy of the files to the Nix store, so they are
-  named by their contents: a retry with the same files from another workspace changes nothing,
-  other bytes under the same version fail, and a file is never run as a program.
+  package name of an npm tarball. Presswerk adds a read-only copy of the files to the Nix store,
+  so they are named by their contents: a retry with the same files from another workspace
+  changes nothing, other bytes under the same version fail, and a file is never run as a program.
 
 ## Builds of a pull request
 

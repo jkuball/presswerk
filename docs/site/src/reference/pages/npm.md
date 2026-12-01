@@ -110,8 +110,8 @@ or a tag npm refuses, such as `1.4.0-1`, fails as well. A tagged pre-release mov
 Under [`presswerk publish --impure`](/guide/impure-publication/), a pre-release moves the aliases
 of its profile, only forward, like a release does. The dist-tag of the upload itself is different:
 npm sets it with every upload, so it is last writer wins. An older build that finishes after a
-newer one moves it back. Give each pull request its own concurrency group in CI, so that its builds
-never upload at the same time.
+newer one moves it back. Give the builds that share a dist-tag one concurrency group in CI, so that
+they never upload at the same time.
 
 npm refuses dist-tags that read as a version or a range, such as `1.2`, `v1`, or `||`, as the
 [npm documentation](https://docs.npmjs.com/cli/commands/npm-dist-tag#caveats) explains. Tags

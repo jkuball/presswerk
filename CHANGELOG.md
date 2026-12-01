@@ -10,16 +10,16 @@
   pre-releases their first identifier, such as `rc`, and a pre-release never takes `latest`.
 - ✨ `presswerk version describe` describes a commit as a SemVer or PEP 440 version that sorts
   above the last release, for builds of commits that are no release.
-- ✨ `publish --impure` publishes a pre-release that is no release, such as the build of a pull
-  request, without a tag, from the profile that `--profile` names, with `--artifact`, `--var`, and
-  `--version`.
+- ✨ `publish --impure` publishes a build that is no release without a tag, under a pre-release
+  version that no release can take, from the profile that `--profile` names, with `--artifact`,
+  `--var`, and `--version`.
 - ✨ Under `publish --impure`, aliases move to the pre-release, still only forward, and may use
   `{var.<key>}` placeholders.
 - ✨ `impure = true` marks a declaration as only for `publish --impure`, and only such a declaration
   may have an OCI image publisher without tags that moves nothing but its aliases.
 - ✨ Every publisher has an `enable` option, so a profile can leave out a publisher it imports.
-- 📝 A guide shows impure publication for pull requests, their documentation, and a repository that
-  only publishes its main branch.
+- 📝 A guide shows impure publication with profiles, with recipes for pull requests, their
+  documentation, and a repository that only publishes its main branch.
 
 ## [0.23.2] - 2026-11-25
 

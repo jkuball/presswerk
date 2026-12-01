@@ -35,7 +35,7 @@ pub enum Command {
         /// Maximum number of publisher nodes to check or publish at once.
         #[arg(long, default_value = "8", value_name = "N")]
         jobs: NonZeroUsize,
-        /// Publish something the commit alone does not determine, such as the build of a pull request: no Git tag, no release history, and a version that must be a pre-release. The publishers still check their remote state, so a retry changes nothing and different bytes under the same version fail.
+        /// Publish something the commit alone does not determine, such as a build of a branch: no Git tag, no release history, and a pre-release version that no release can take. The publishers still check their remote state, so a retry changes nothing and different bytes under the same version fail.
         #[arg(long)]
         impure: bool,
         /// With `--impure`: the profile to publish, the flake output `presswerk.<NAME>`.
