@@ -102,7 +102,9 @@ pub fn publish_impure(
         match ReleaseDeclarationEvaluator::new()
             .allow_shallow()
             .with_purity(Purity::Inspect)
-            .evaluate(repository_path, &request.revision)
+            // The commit of the profile, so both formats come from one snapshot even if the
+            // revision moves meanwhile.
+            .evaluate(repository_path, &evaluated.commit.to_string())
         {
             Ok(default) if default.declaration.tag != declaration.tag => {
                 formats.push(default.declaration.tag);
