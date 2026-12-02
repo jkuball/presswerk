@@ -194,17 +194,21 @@ PEP 440 spelling avoids three problems:
   says that users should prefer to specify already-normalized versions.
 - `uv version 1.4.0rc1` and `uv version --bump` rewrite `pyproject.toml` in the normalized form, so
   a SemVer spelling leads to churn and to files that mix both spellings.
-- Pre-releases outside the table change their meaning or order under
+- SemVer labels outside the alpha, beta, and rc pre-releases change their meaning or order under
   [PEP 440 normalization](https://packaging.python.org/en/latest/specifications/version-specifiers/),
   or are invalid. A file spelled in SemVer passes such a version, such as a hand-made
-  `1.4.0-dev.1`, on to the build, while the `"pep440"` spelling makes `prepare` fail first:
+  `1.4.0-dev.1`, on to the build, while the `"pep440"` spelling makes `prepare` fail first.
+
+The table under [Spelling](#spelling) lists every version that the `"pep440"` spelling writes.
+The following table instead shows how Python tools normalize other SemVer labels in a file spelled
+in SemVer:
 
 | SemVer | PEP 440 | Effect |
 | --- | --- | --- |
 | `1.4.0-1`, `1.4.0-post.1`, `1.4.0-rev.1`, `1.4.0-r.1` | `1.4.0.post1` | A post-release that sorts after `1.4.0` |
 | `1.4.0-dev.1` | `1.4.0.dev1` | Sorts before `1.4.0a1`, while SemVer sorts it after `1.4.0-beta.1` |
 | `1.4.0-pre.1`, `1.4.0-preview.1`, `1.4.0-c.1` | `1.4.0rc1` | The same version as `1.4.0-rc.1` |
-| `1.4.0-canary.1`, `1.4.0-nightly.1`, `1.4.0-SNAPSHOT`, `1.4.0-rc.1.2` | none | Invalid; every build backend fails |
+| `1.4.0-canary.1`, `1.4.0-nightly.1`, `1.4.0-SNAPSHOT`, `1.4.0-rc.1.2` | none | Invalid; the build fails |
 
 None of the build backends hatchling, poetry-core, setuptools, flit, and pdm-backend refuses the
 SemVer spelling in `pyproject.toml`. PyPI refuses an sdist whose filename does not carry the normalized version,
