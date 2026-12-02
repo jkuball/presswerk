@@ -1,9 +1,18 @@
 # Changelog
 
-## [Unreleased]
+## [0.24.3] - 2026-12-02
 
 - 🐛 `publish` names the dist-tag an npm upload sets, such as `@scope/pkg@pr-217`, with its
   placeholders resolved, also in the summary of a rerun.
+
+<details>
+<summary>Commits (3)</summary>
+
+- 🐛 (npm): Report the tag of a concurrent upload from the inspection after it
+- 🐛 (npm): Report the upload tag as the registry shows it unless this run set it
+- 🐛 (npm): Name the upload dist-tag in the publish log
+
+</details>
 
 ## [0.24.2] - 2026-12-02
 
