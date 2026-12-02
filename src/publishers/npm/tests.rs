@@ -92,6 +92,9 @@ struct FakeState {
     /// The dist-tags as the dist-tag API reports them, when the package document lags behind.
     live_dist_tags: Option<BTreeMap<String, String>>,
     dist_tags_unreadable: bool,
+    /// Setting a dist-tag fails after a concurrent run set it to the same version.
+    set_dist_tag_races: bool,
+    dist_tags_removed: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -182,6 +185,16 @@ impl NpmRegistry for Fake {
             return Err(DistTagError::Unsupported("HTTP 405".into()));
         }
         state.dist_tags_set.push((tag.into(), version.into()));
+        if state.set_dist_tag_races {
+            state
+                .packument
+                .get_or_insert_default()
+                .dist_tags
+                .insert(tag.into(), version.into());
+            return Err(DistTagError::Failed(format!(
+                "HTTP 400: Requested tag({tag}) already exists."
+            )));
+        }
         if let Some(live) = &mut state.live_dist_tags {
             live.insert(tag.into(), version.into());
         }
@@ -191,6 +204,27 @@ impl NpmRegistry for Fake {
             .dist_tags
             .insert(tag.into(), version.into());
         Ok(())
+    }
+
+    fn remove_dist_tag(&self, _name: &str, tag: &str) -> Result<(), DistTagError> {
+        let mut state = self.state();
+        if state.no_dist_tag_api {
+            return Err(DistTagError::Unsupported("HTTP 405".into()));
+        }
+        Self::remove(&mut state, tag);
+        Ok(())
+    }
+}
+
+impl Fake {
+    fn remove(state: &mut FakeState, tag: &str) {
+        state.dist_tags_removed.push(tag.into());
+        if let Some(live) = &mut state.live_dist_tags {
+            live.remove(tag);
+        }
+        if let Some(packument) = &mut state.packument {
+            packument.dist_tags.remove(tag);
+        }
     }
 }
 
@@ -1348,4 +1382,186 @@ fn a_rerun_reports_the_tag_as_the_dist_tag_api_shows_it() {
         .complete_steps(&release, &Context::detached())
         .unwrap();
     assert_eq!(steps[1].step, AssetStep::AlreadyUploaded);
+}
+
+fn preview_declaration(tarball: &Tarball) -> NpmDeclaration {
+    let mut declaration = declaration(&tarball.path);
+    declaration.tag = Some("pr-217".into());
+    declaration.aliases = vec![];
+    declaration
+}
+
+fn impure(fake: &Fake, declaration: NpmDeclaration) -> NpmPublisher {
+    publisher(fake, declaration).with_impure(true)
+}
+
+#[test]
+fn an_impure_upload_carries_a_throwaway_tag_and_moves_its_tag_forward() {
+    let tarball = write_tarball("@scope/pi-extension", "1.2.0-pr217.2");
+    let fake = Fake::default()
+        .with_version("1.2.0-pr217.1", Some(integrity(b"older")))
+        .with_dist_tag("pr-217", "1.2.0-pr217.1");
+    let publisher = impure(&fake, preview_declaration(&tarball));
+
+    let published = publisher
+        .publish(&release("1.2.0-pr217.2"), &Context::detached())
+        .unwrap();
+    assert_eq!(
+        steps(&published),
+        [
+            (
+                "package".into(),
+                "@scope/pi-extension@1.2.0-pr217.2".into(),
+                AssetStep::Uploaded
+            ),
+            (
+                "tag".into(),
+                "@scope/pi-extension@pr-217".into(),
+                AssetStep::Uploaded
+            ),
+        ]
+    );
+    let document = fake.state().published[0].clone();
+    assert_eq!(
+        document["dist-tags"],
+        json!({ UPLOAD_TAG: "1.2.0-pr217.2" })
+    );
+    assert_eq!(
+        fake.dist_tags(),
+        BTreeMap::from([("pr-217".into(), "1.2.0-pr217.2".into())])
+    );
+    assert_eq!(fake.state().dist_tags_removed, [UPLOAD_TAG]);
+}
+
+#[test]
+fn an_older_impure_build_that_finishes_last_keeps_the_newer_tag() {
+    let tarball = write_tarball("@scope/pi-extension", "1.2.0-pr217.1");
+    // A newer build of the pull request already moved the tag.
+    let fake = Fake::default()
+        .with_version("1.2.0-pr217.2", Some(integrity(b"newer")))
+        .with_dist_tag("pr-217", "1.2.0-pr217.2");
+    let publisher = impure(&fake, preview_declaration(&tarball));
+
+    let published = publisher
+        .publish(&release("1.2.0-pr217.1"), &Context::detached())
+        .unwrap();
+    assert_eq!(published[0].step, AssetStep::Uploaded);
+    assert_eq!(
+        published[1].step,
+        AssetStep::Kept("1.2.0-pr217.2 is higher".into())
+    );
+    assert_eq!(fake.dist_tags()["pr-217"], "1.2.0-pr217.2");
+    assert!(fake.state().dist_tags_set.is_empty());
+    assert!(!fake.dist_tags().contains_key(UPLOAD_TAG));
+}
+
+#[test]
+fn an_impure_tag_set_by_a_concurrent_run_to_the_same_version_is_no_failure() {
+    let tarball = write_tarball("@scope/pi-extension", "1.2.0-pr217.2");
+    let fake = Fake::default().with_dist_tag("pr-217", "1.2.0-pr217.1");
+    fake.state().set_dist_tag_races = true;
+    let publisher = impure(&fake, preview_declaration(&tarball));
+
+    let published = publisher
+        .publish(&release("1.2.0-pr217.2"), &Context::detached())
+        .unwrap();
+    assert_eq!(published[1].step, AssetStep::AlreadyUploaded);
+}
+
+#[test]
+fn an_impure_run_removes_a_throwaway_tag_that_a_crashed_run_left() {
+    let tarball = write_tarball("@scope/pi-extension", "1.2.0-pr217.2");
+    // The crashed run uploaded, but neither moved the tag nor removed its throwaway tag.
+    let fake = Fake::default()
+        .with_version("1.2.0-pr217.2", Some(integrity(&tarball.bytes)))
+        .with_dist_tag(UPLOAD_TAG, "1.2.0-pr217.2")
+        .with_dist_tag("pr-217", "1.2.0-pr217.1");
+    let publisher = impure(&fake, preview_declaration(&tarball));
+    let release = release("1.2.0-pr217.2");
+
+    assert_eq!(
+        publisher.state(&release, &Context::detached()).unwrap(),
+        PublisherState::AliasesPending
+    );
+    let published = publisher.publish(&release, &Context::detached()).unwrap();
+    assert_eq!(published[0].step, AssetStep::AlreadyUploaded);
+    assert_eq!(published[1].step, AssetStep::Uploaded);
+    assert!(fake.state().published.is_empty());
+    assert_eq!(
+        fake.dist_tags(),
+        BTreeMap::from([("pr-217".into(), "1.2.0-pr217.2".into())])
+    );
+    assert_eq!(
+        publisher.state(&release, &Context::detached()).unwrap(),
+        PublisherState::Published
+    );
+}
+
+#[test]
+fn without_the_dist_tag_api_an_impure_upload_carries_its_tag_and_notes_it() {
+    let tarball = write_tarball("@scope/pi-extension", "1.2.0-pr217.1");
+    let fake = Fake::default();
+    fake.state().no_dist_tag_api = true;
+    let publisher = impure(&fake, preview_declaration(&tarball));
+    let notes = Mutex::new(Vec::new());
+    let warn = |warning: crate::publishers::Warning| notes.lock().unwrap().push(warning);
+
+    let published = publisher
+        .publish(
+            &release("1.2.0-pr217.1"),
+            &Context::detached().with_warnings(&warn),
+        )
+        .unwrap();
+    assert_eq!(published[1].step, AssetStep::Uploaded);
+    let document = fake.state().published[0].clone();
+    assert_eq!(document["dist-tags"], json!({ "pr-217": "1.2.0-pr217.1" }));
+    let notes = notes.into_inner().unwrap();
+    let [note] = notes.as_slice() else {
+        panic!("{notes:?}");
+    };
+    assert_eq!(note.level, crate::publishers::WarningLevel::Note);
+    assert!(
+        note.message.contains(
+            "so @scope/pi-extension@pr-217 is set with the upload and the last upload wins"
+        ),
+        "{note:?}"
+    );
+}
+
+#[test]
+fn an_impure_run_that_cannot_read_the_dist_tags_writes_nothing() {
+    let tarball = write_tarball("@scope/pi-extension", "1.2.0-pr217.1");
+    let fake = Fake::default();
+    fake.state().dist_tags_unreadable = true;
+    let publisher = impure(&fake, preview_declaration(&tarball));
+
+    let error = publisher
+        .publish(&release("1.2.0-pr217.1"), &Context::detached())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("reads the dist-tags before it uploads"),
+        "{error}"
+    );
+    assert!(fake.state().published.is_empty());
+}
+
+#[test]
+fn the_throwaway_upload_tag_is_reserved() {
+    for (tag, aliases) in [(Some(UPLOAD_TAG), vec![]), (None, vec![UPLOAD_TAG.into()])] {
+        let mut declaration = declaration("/nix/store/package.tgz");
+        declaration.tag = tag.map(Into::into);
+        declaration.aliases = aliases;
+        let error = declaration.validate().unwrap_err();
+        assert!(error.contains("is reserved"), "{error}");
+    }
+    let mut declaration = declaration("/nix/store/package.tgz");
+    declaration.tag = None;
+    declaration.aliases = vec![];
+    let error = upload_tag(
+        &declaration,
+        &Version::parse("1.2.0-presswerk-upload.1").unwrap(),
+    )
+    .unwrap_err();
+    assert!(error.contains("reserves for its uploads"), "{error}");
 }

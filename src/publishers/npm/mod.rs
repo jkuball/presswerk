@@ -14,7 +14,7 @@ use crate::publishers::shared::alias::{self, Position};
 use crate::publishers::shared::secrets::{Credential, Secrets};
 use crate::publishers::{
     Completeness, Context, Description, EmbeddedVersion, Labels, Publisher, PublisherType,
-    ReplacedArtifact, shared, stored_file,
+    ReplacedArtifact, WarningLevel, shared, stored_file,
 };
 use flate2::read::GzDecoder;
 use regex::Regex;
@@ -42,6 +42,10 @@ const LABELS: Labels = Labels {
     publisher: "registry",
     artifacts: "dist-tags",
 };
+
+/// The throwaway dist-tag that an upload under `publish --impure` carries, so that the declared
+/// tag can then move only forward through the dist-tag API. It is removed right after.
+pub const UPLOAD_TAG: &str = "presswerk-upload";
 
 /// The npm documentation that states which dist-tags npm refuses.
 pub const DIST_TAG_RULE: &str = "https://docs.npmjs.com/cli/commands/npm-dist-tag#caveats";
@@ -200,6 +204,13 @@ impl NpmDeclaration {
             && looks_like_version(tag)
         {
             return Err(version_like_error("tag", tag));
+        }
+        if self.tag.as_deref() == Some(UPLOAD_TAG)
+            || self.aliases.iter().any(|alias| alias == UPLOAD_TAG)
+        {
+            return Err(format!(
+                "npm dist-tag {UPLOAD_TAG:?} is reserved for the uploads of `publish --impure`"
+            ));
         }
         if let Some(alias) = alias::single_version_template(&self.aliases) {
             return Err(format!(
@@ -367,6 +378,8 @@ pub trait NpmRegistry: fmt::Debug + Send + Sync {
     fn dist_tags(&self, name: &str) -> Result<BTreeMap<String, String>, DistTagError>;
     /// Points the dist-tag `tag` of `name` at `version`.
     fn set_dist_tag(&self, name: &str, tag: &str, version: &str) -> Result<(), DistTagError>;
+    /// Removes the dist-tag `tag` of `name`.
+    fn remove_dist_tag(&self, name: &str, tag: &str) -> Result<(), DistTagError>;
 }
 
 /// An npm registry over HTTP.
@@ -575,6 +588,23 @@ impl NpmRegistry for RegistryClient {
                 (Some(404 | 405 | 501), message) => Err(DistTagError::Unsupported(message)),
                 (_, message) => Err(DistTagError::Failed(format!(
                     "could not set dist-tag {tag} of {name}: {message}"
+                ))),
+            },
+        }
+    }
+
+    fn remove_dist_tag(&self, name: &str, tag: &str) -> Result<(), DistTagError> {
+        let url = self.url(&["-", "package", name, "dist-tags", tag]);
+        match self
+            .request("DELETE", &url)
+            .set("npm-command", "dist-tag")
+            .call()
+        {
+            Ok(_) => Ok(()),
+            Err(error) => match self.failure(error) {
+                (Some(404 | 405 | 501), message) => Err(DistTagError::Unsupported(message)),
+                (_, message) => Err(DistTagError::Failed(format!(
+                    "could not remove dist-tag {tag} of {name}: {message}"
                 ))),
             },
         }
@@ -906,6 +936,11 @@ pub fn upload_tag(declaration: &NpmDeclaration, version: &Version) -> Result<Str
         return Ok(tag.clone());
     }
     let identifier = version.pre.as_str().split('.').next().unwrap_or_default();
+    if identifier == UPLOAD_TAG {
+        return Err(format!(
+            "npm cannot upload pre-release {version} with the dist-tag {UPLOAD_TAG:?}, its first pre-release identifier, which `publish --impure` reserves for its uploads"
+        ));
+    }
     if identifier == "latest" {
         return Err(format!(
             "npm cannot upload pre-release {version} with the dist-tag \"latest\", its first pre-release identifier; latest only follows final versions"
@@ -990,6 +1025,8 @@ struct Inspection {
     tag: Option<String>,
     /// Whether `tag` was read through the dist-tag API rather than from the package document.
     tag_is_live: bool,
+    /// Whether `publish --impure` still moves the tag forward to the release.
+    tag_moves: bool,
     aliases: Vec<(String, Position)>,
 }
 
@@ -1111,7 +1148,9 @@ impl NpmPublisher {
         // Whether an alias still moves decides whether `publish` runs at all, so it is read
         // through the dist-tag API, since a cached package document may lag behind either way.
         // A registry without that API, or one that cannot be read now, leaves the document's view.
-        let live = if version == VersionState::Matching && !self.declaration.aliases.is_empty() {
+        let live = if version == VersionState::Matching
+            && (self.impure || !self.declaration.aliases.is_empty())
+        {
             self.registry.dist_tags(&self.declaration.name).ok()
         } else {
             None
@@ -1119,13 +1158,22 @@ impl NpmPublisher {
         let tag_is_live = live.is_some();
         let dist_tags = live.unwrap_or(packument.dist_tags);
         let aliases = self.alias_positions(&dist_tags, &release.version)?;
-        let tag = upload_tag(&self.declaration, &release.version)
-            .ok()
-            .and_then(|tag| dist_tags.get(&tag).cloned());
+        let upload_tag = upload_tag(&self.declaration, &release.version).ok();
+        let tag = upload_tag
+            .as_ref()
+            .and_then(|tag| dist_tags.get(tag).cloned());
+        // Under `--impure`, the tag follows the newest upload like an alias, but only as far as
+        // the dist-tag API shows it, since nothing else can move it.
+        let tag_moves = self.impure
+            && tag_is_live
+            && upload_tag.is_some_and(|tag| {
+                alias_position(&dist_tags, &tag, &release.version, true).moves()
+            });
         Ok(Inspection {
             version,
             tag,
             tag_is_live,
+            tag_moves,
             aliases,
         })
     }
@@ -1157,10 +1205,11 @@ impl NpmPublisher {
             VersionState::Conflicting(reason) => PublisherState::Conflicting(reason),
             VersionState::Missing => PublisherState::Missing,
             VersionState::Matching
-                if inspection
-                    .aliases
-                    .iter()
-                    .all(|(_, position)| !position.moves()) =>
+                if !inspection.tag_moves
+                    && inspection
+                        .aliases
+                        .iter()
+                        .all(|(_, position)| !position.moves()) =>
             {
                 PublisherState::Published
             }
@@ -1223,6 +1272,7 @@ impl NpmPublisher {
         release: &Release,
         local: &LocalPackage,
         inspection: &Inspection,
+        tag: &str,
     ) -> Result<Upload, PublicationError> {
         match &inspection.version {
             VersionState::Matching => return Ok(Upload::Existing),
@@ -1230,8 +1280,7 @@ impl NpmPublisher {
             VersionState::Missing => {}
         }
         let declaration = &self.declaration;
-        let tag = upload_tag(declaration, &release.version).map_err(PublicationError::new)?;
-        let document = local.publish_document(&declaration.registry, &tag, declaration.access);
+        let document = local.publish_document(&declaration.registry, tag, declaration.access);
         if let Err(error) = self.registry.publish(&declaration.name, &document) {
             return match self.inspect(release, local) {
                 Ok(again) => match again.version {
@@ -1243,6 +1292,85 @@ impl NpmPublisher {
             };
         }
         Ok(Upload::Written)
+    }
+
+    /// Whether the registry has the dist-tag API that `publish --impure` moves its tag forward
+    /// through. Without it, the tag travels with the upload as it does for a release, and the last
+    /// upload wins, which the log notes. A registry that cannot answer now stops the run before
+    /// anything is written.
+    fn dist_tag_api(&self, tag: &str, ctx: &Context) -> Result<bool, PublicationError> {
+        let name = &self.declaration.name;
+        match self.registry.dist_tags(name) {
+            Ok(_) => Ok(true),
+            Err(DistTagError::Unsupported(answer)) => {
+                ctx.warn(
+                    WarningLevel::Note,
+                    format!(
+                        "{} has no dist-tag API ({answer}), so {name}@{tag} is set with the upload and the last upload wins, not the newest",
+                        self.declaration.registry
+                    ),
+                );
+                Ok(false)
+            }
+            Err(DistTagError::Failed(reason)) => Err(PublicationError::new(format!(
+                "{reason}; publish --impure reads the dist-tags before it uploads"
+            ))),
+        }
+    }
+
+    /// Moves the upload tag `tag` forward to the release under `publish --impure`, read right
+    /// before it is written, as the aliases are. A write that fails because a concurrent run set
+    /// the tag to this version is no failure; any other failure is a warning that a rerun repairs.
+    fn move_tag(&self, release: &Release, tag: &str) -> ArtifactStep {
+        let name = &self.declaration.name;
+        let version = release.version.to_string();
+        let step = match self.registry.dist_tags(name) {
+            Err(DistTagError::Unsupported(reason) | DistTagError::Failed(reason)) => {
+                AssetStep::Warning(reason)
+            }
+            Ok(dist_tags) => match alias_position(&dist_tags, tag, &release.version, true) {
+                position if position.moves() => {
+                    match self.registry.set_dist_tag(name, tag, &version) {
+                        Ok(()) => AssetStep::Uploaded,
+                        Err(DistTagError::Unsupported(reason) | DistTagError::Failed(reason)) => {
+                            match self.registry.dist_tags(name) {
+                                Ok(again) if again.get(tag) == Some(&version) => {
+                                    AssetStep::AlreadyUploaded
+                                }
+                                _ => AssetStep::Warning(reason),
+                            }
+                        }
+                    }
+                }
+                Position::Kept(reason) => AssetStep::Kept(reason),
+                _ => AssetStep::AlreadyUploaded,
+            },
+        };
+        ArtifactStep {
+            kind: TAG,
+            name: format!("{name}@{tag}"),
+            step,
+        }
+    }
+
+    /// Removes the throwaway upload tag, also one that a crashed run left behind. A concurrent run
+    /// that still needs its own finds its version through the dist-tag API either way. A failure
+    /// is only noted, since the next run under `--impure` removes it.
+    fn remove_upload_tag(&self, ctx: &Context) {
+        let name = &self.declaration.name;
+        let result = match self.registry.dist_tags(name) {
+            Ok(dist_tags) if !dist_tags.contains_key(UPLOAD_TAG) => return,
+            Ok(_) => self.registry.remove_dist_tag(name, UPLOAD_TAG),
+            Err(error) => Err(error),
+        };
+        if let Err(DistTagError::Unsupported(reason) | DistTagError::Failed(reason)) = result {
+            ctx.warn(
+                WarningLevel::Note,
+                format!(
+                    "could not remove the dist-tag {UPLOAD_TAG} of {name} ({reason}); the next publish --impure removes it"
+                ),
+            );
+        }
     }
 
     /// Moves every alias that points to a lower version or to nothing. Each is read through the
@@ -1334,7 +1462,14 @@ impl Publisher for NpmPublisher {
     fn publish(&self, release: &Release, ctx: &Context) -> Result<ArtifactSteps, PublicationError> {
         let local = self.local(release)?;
         let inspection = self.inspect(release, local)?;
-        let upload = self.upload(release, local, &inspection)?;
+        let tag = upload_tag(&self.declaration, &release.version).map_err(PublicationError::new)?;
+        let forward = self.impure && self.dist_tag_api(&tag, ctx)?;
+        let upload = self.upload(
+            release,
+            local,
+            &inspection,
+            if forward { UPLOAD_TAG } else { &tag },
+        )?;
         let package = ArtifactStep {
             kind: PACKAGE,
             name: self.reference(&release.version),
@@ -1343,15 +1478,18 @@ impl Publisher for NpmPublisher {
                 Upload::Written | Upload::Landed(_) => AssetStep::Uploaded,
             },
         };
-        let tag = match &upload {
-            Upload::Written => self.tag_step(release, &inspection, true)?,
-            Upload::Existing => self.tag_step(release, &inspection, false)?,
-            // Only the inspection after the concurrent upload shows its tag.
-            Upload::Landed(again) => self.tag_step(release, again, false)?,
-        };
         ctx.progress(&package);
-        ctx.progress(&tag);
-        let mut steps = vec![package, tag];
+        let mut steps = vec![package];
+        if !forward {
+            let tag = match &upload {
+                Upload::Written => self.tag_step(release, &inspection, true)?,
+                Upload::Existing => self.tag_step(release, &inspection, false)?,
+                // Only the inspection after the concurrent upload shows its tag.
+                Upload::Landed(again) => self.tag_step(release, again, false)?,
+            };
+            ctx.progress(&tag);
+            steps.push(tag);
+        }
 
         // Verify before the aliases move, so none points to a version the registry lost.
         let mut delays = self.verify_delays.iter();
@@ -1367,6 +1505,13 @@ impl Publisher for NpmPublisher {
                     )));
                 }
             }
+        }
+
+        if forward {
+            let step = self.move_tag(release, &tag);
+            ctx.progress(&step);
+            steps.push(step);
+            self.remove_upload_tag(ctx);
         }
 
         for step in self.move_aliases(release) {

@@ -168,7 +168,8 @@ $ presswerk publish --impure -p pr --var pr=123 --version "$version" \
 ```
 
 Run the builds of one pull request one at a time, with its own concurrency group in CI. OCI aliases
-only move forward, but a concurrent run can still interleave between reading and writing one.
+and the npm dist-tag of the upload only move forward, but a concurrent run can still interleave
+between reading and writing one, and the later write wins.
 
 ### A repository that only publishes its main branch
 

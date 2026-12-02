@@ -171,10 +171,18 @@ warning. Leave `tag` unset and declare no aliases there.
 
 Under [`presswerk publish --impure`](/guide/impure-publication/), a pre-release moves the aliases
 of its profile, only forward, like a release does. An alias that uses `{major}`, `{minor}`, or
-`{patch}` fails the run. The dist-tag of the upload itself is different: npm sets it with every
-upload, so it is last writer wins, and an older build that finishes after a newer one moves it
-back. Give the builds that share a dist-tag one concurrency group in CI, so that they never upload
-at the same time.
+`{patch}` fails the run. The dist-tag of the upload moves only forward too: the upload carries the
+throwaway dist-tag `presswerk-upload` instead, then Presswerk reads `tag` through the dist-tag API
+and moves it only to a higher version, and removes `presswerk-upload` again. An older build that
+finishes after a newer one leaves `tag` at the newer build and reports it as `kept`. A
+`presswerk-upload` that a crashed run left behind goes with the next run. `presswerk-upload` is
+reserved, so neither `tag` nor an alias may use it.
+
+A narrow race remains: two runs can both read `tag` before either writes it, and the later write
+wins, since the dist-tag API has no conditional write. Give the builds that
+share a dist-tag one concurrency group in CI to close it. A registry without the dist-tag API sets
+`tag` with the upload, as a release does, so the last upload wins; `publish` notes that in its
+log.
 
 - **Placeholders:** `tag` and `aliases` may use `{var.<key>}`, such as `tag = "snapshot-{var.channel}"`.
 - **Artifacts:** `--artifact npm.<name>=<path>` takes one package tarball (`.tgz`). Presswerk reads

@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- ✨ Under `publish --impure`, the npm dist-tag of an upload moves only forward, so an older build
+  that finishes last no longer takes a pull request's tag back.
+
 ## [0.24.4] - 2026-12-02
 
 - 💄 `plan` counts the analyzed commits by bump level, marks each commit with its level, and stars
