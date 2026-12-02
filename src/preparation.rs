@@ -757,8 +757,8 @@ pub fn render_plan(plan: &ReleasePlan) -> String {
 /// Lists the analyzed commits in analysis order below a count per bump level.
 ///
 /// Each commit starts with a two-character marker: a star for the commits on the highest bump
-/// level, which set the next version, then `M`, `m`, or `p` for a major, minor, or patch bump,
-/// and nothing for a commit that bumps nothing.
+/// level shown, then `M`, `m`, or `p` for a major, minor, or patch bump, and nothing for a commit
+/// that bumps nothing.
 fn render_analyzed_commits(output: &mut String, analysis: &Analysis) {
     const LEVELS: [(Option<Bump>, &str, char); 4] = [
         (Some(Bump::Major), "major", 'M'),

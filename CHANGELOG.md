@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 - 💄 `plan` counts the analyzed commits by bump level, marks each commit with its level, and stars
-  the commits that set the next version.
+  the commits on the highest level shown.
 
 ## [0.24.3] - 2026-12-02
 

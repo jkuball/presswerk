@@ -218,7 +218,7 @@ Nothing written. Run `presswerk prepare` to commit 0.1.0.
 
 Below their count, `plan` sums up the analyzed commits by bump level. Each commit starts with
 its level, `M` for major, `m` for minor, `p` for patch, or nothing, and a `*` marks the commits
-on the highest level, which set the next version.
+on the highest level shown.
 
 `plan` reads committed `HEAD`. If the working tree is dirty, it warns and still excludes those local
 changes. See the [CLI reference](/reference/cli/) for command arguments and defaults.
