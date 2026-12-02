@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.24.0] - 2026-12-02
 
 - ✨ Version files now take `spelling = "pep440"`, which writes and reads versions such as
   `1.4.0rc1` for Python packaging.
@@ -23,6 +23,78 @@
 - ✨ Every publisher has an `enable` option, so a profile can leave out a publisher it imports.
 - 📝 A guide shows impure publication with profiles, with examples for pull-request builds and a
   repository that only publishes its main branch.
+
+<details>
+<summary>Commits (66)</summary>
+
+- ✨ (publish): Look for release tags in the format of presswerk.default, too
+- ✨ (publish): Refuse impure versions that a release can take
+- ✨ (version): Refuse the identifiers of prepare --pre as describe labels
+- ✨ (prepare): Prepare pre-releases with --pre and promote a series without it
+- ✨ (pep440): Spell a version describe form as its development release
+- ✨ (version): Describe the commits of an impure-only declaration
+- ✨ (version): Spell a SemVer description in PEP 440 for artifact checks
+- ✨ (version): Describe a commit as a version that sorts above the last release
+- ✨ (pep440): Spell only alpha, beta, and rc pre-releases
+- ✨ (npm): Let an unset tag choose latest or the pre-release identifier
+- ✨ (publish): Match Python artifacts of a described commit by seconds and SHA
+- ✨ (npm): Upload pre-releases with their identifier as dist-tag
+- ✨ (python): Publish pre-releases in their PEP 440 spelling
+- ✨ (version): Spell version files in PEP 440 on request
+- ✨ (release): Add impure declarations and an enable option to every publisher
+- ✨ (publish): Publish pre-releases without a tag with publish --impure
+- ✨ (pep440): Spell SemVer versions in PEP 440 through uv-pep440
+- 🐛 (publish): Read the default tag format at the profile's commit
+- 🐛 (publish): Match placeholder fields by their JSON keys
+- 🐛 (publish): Keep the file name of a linked artifact
+- 🐛 (publish): Infer versions only from lossless artifact versions and restrict placeholders
+- 🐛 (version): Read the publishers of a described declaration as declared
+- 🐛 (publish): Publish impure builds from a shallow clone
+- 🐛 (publish): Add replaced artifacts to the store by their contents
+- 🐛 (version): Accept a committer time at the epoch in describe
+- 🐛 (version): Evaluate the declaration in a shallow clone for describe
+- ⏪️ (analysis): Analyze Gitmoji release commits by the catalog again
+- 📝 (docs): Drop the repeated tag rule from the end of the impure guide
+- 📝 (docs): Introduce the main-branch example before explaining it
+- 📝 (docs): Show a Python package in the pull-request example
+- 📝 (docs): Find release module imports in one-line and commented mkRelease calls again
+- 📝 (docs): Take lib from the module arguments in the impure publication profiles
+- 📝 (docs): Give the snapshot command a version
+- 📝 (docs): Keep the profile example to OCI and make npm conditional in the pull-request example
+- 📝 (docs): Show the profile example as a flake
+- 📝 (docs): Name release modules in imports only by bare identifiers
+- 📝 (docs): Link the options of release modules passed to mkRelease by name
+- 📝 (docs): Give each pull request its own npm dist-tag and tell apart why aliases are replaced
+- 📝 (docs): Separate why from how impure publication differs from a release
+- 📝 (docs): Group the impure publication examples and drop the docs example
+- 📝 (docs): Introduce profiles by what they are and reword the --var help
+- 📝 (docs): Say where a Python run's version comes from and which commands refuse placeholders
+- 📝 (docs): Describe impure publication per publisher on its reference page
+- 📝 (schema): Note that pre-releases never take a declared latest
+- 📝 (guide): Keep hand-written notes with the release they were prepared with
+- 📝 (guide): Describe pre-release series and continuous release candidates
+- 📝 (guide): Present describing commits as an option for ordering artifacts
+- 📝 (docs): Explain why to publish impure builds and show a snapshot profile
+- 📝 (docs): Describe impure publication for any build, not pull requests alone
+- 📝 (docs): Say that impure publication leaves releases untouched
+- 📝 (docs): Link the GitHub Pages publisher issue from the docs recipe
+- 📝 (docs): Declare the npm registry and access in the impure publication profiles
+- 📝 (docs): Override the imported npm tag with mkForce in the pull-request profile
+- 📝 (docs): Say that the npm dist-tag of an impure upload is last writer wins
+- 📝 (schema): Describe the optional npm tag
+- 📝 (guide): Describe commits as versions
+- 📝 (docs): Upload npm packages of pull requests with the dist-tag pr
+- 📝 (docs): Guide impure publication with three recipes
+- 📝 (agents): Describe the commits below the highlights as a folded list
+- ♻️ (publish): Infer no version from Python artifacts
+- ♻️ (publish): Compare Python artifact versions only through pep440::same_version
+- ♻️ (version): Compare PEP 440 version files by their decoded version
+- ♻️ (publish): Spell describe versions in PEP 440 through version describe
+- ♻️ (version): Spell the PEP 440 description without the pre-release table
+- ♻️ (publish): Accept only the exact describe form for Python versions
+- ✅ (prepare): Accept pre-releases that --pre does not prepare
+
+</details>
 
 ## [0.23.2] - 2026-11-25
 
