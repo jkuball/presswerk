@@ -35,6 +35,8 @@ use url::Url;
 pub const PACKAGE: ArtifactKind = ArtifactKind::new("package", "published");
 /// A dist-tag that follows the highest final version, such as `latest`.
 pub const ALIAS: ArtifactKind = ArtifactKind::new("alias", "set");
+/// The dist-tag that the version is uploaded with, such as `rc` or `pr-217`.
+pub const TAG: ArtifactKind = ArtifactKind::new("tag", "set");
 
 const LABELS: Labels = Labels {
     publisher: "registry",
@@ -984,6 +986,8 @@ enum VersionState {
 #[derive(Debug)]
 struct Inspection {
     version: VersionState,
+    /// The version that the upload tag points to.
+    tag: Option<String>,
     aliases: Vec<(String, Position)>,
 }
 
@@ -1102,7 +1106,14 @@ impl NpmPublisher {
             packument.dist_tags
         };
         let aliases = self.alias_positions(&dist_tags, &release.version)?;
-        Ok(Inspection { version, aliases })
+        let tag = upload_tag(&self.declaration, &release.version)
+            .ok()
+            .and_then(|tag| dist_tags.get(&tag).cloned());
+        Ok(Inspection {
+            version,
+            tag,
+            aliases,
+        })
     }
 
     fn alias_positions(
@@ -1152,6 +1163,31 @@ impl NpmPublisher {
                 _ => AssetStep::AlreadyUploaded,
             },
         }
+    }
+
+    /// The upload tag of the release, named like an alias. Unless `uploaded`, it reports where the
+    /// tag points now, since Presswerk sets it only with the upload and never moves it afterwards.
+    fn tag_step(
+        &self,
+        release: &Release,
+        inspection: &Inspection,
+        uploaded: bool,
+    ) -> Result<ArtifactStep, PublicationError> {
+        let tag = upload_tag(&self.declaration, &release.version).map_err(PublicationError::new)?;
+        let version = release.version.to_string();
+        Ok(ArtifactStep {
+            kind: TAG,
+            name: format!("{}@{tag}", self.declaration.name),
+            step: if uploaded {
+                AssetStep::Uploaded
+            } else {
+                match &inspection.tag {
+                    Some(current) if *current == version => AssetStep::AlreadyUploaded,
+                    Some(current) => AssetStep::Kept(format!("points to {current}")),
+                    None => AssetStep::Kept("not set".into()),
+                }
+            },
+        })
     }
 
     /// Uploads the version if it is missing. A failed upload is inspected again, since a
@@ -1274,8 +1310,10 @@ impl Publisher for NpmPublisher {
             name: self.reference(&release.version),
             step: self.upload(release, local, &inspection)?,
         };
+        let tag = self.tag_step(release, &inspection, package.step == AssetStep::Uploaded)?;
         ctx.progress(&package);
-        let mut steps = vec![package];
+        ctx.progress(&tag);
+        let mut steps = vec![package, tag];
 
         // Verify before the aliases move, so none points to a version the registry lost.
         let mut delays = self.verify_delays.iter();
@@ -1307,11 +1345,15 @@ impl Publisher for NpmPublisher {
     ) -> Result<ArtifactSteps, PublicationError> {
         let local = self.local(release)?;
         let inspection = self.inspect(release, local)?;
-        Ok(std::iter::once(ArtifactStep {
-            kind: PACKAGE,
-            name: self.reference(&release.version),
-            step: AssetStep::AlreadyUploaded,
-        })
+        Ok([
+            ArtifactStep {
+                kind: PACKAGE,
+                name: self.reference(&release.version),
+                step: AssetStep::AlreadyUploaded,
+            },
+            self.tag_step(release, &inspection, false)?,
+        ]
+        .into_iter()
         .chain(
             inspection
                 .aliases
