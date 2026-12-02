@@ -177,7 +177,8 @@ the flake and the CLI refuse other forms that PEP 440 would normalize, such as `
 `1.4.0.0`.
 
 The flake and the CLI read the spelling back through the same table, `1.4.0rc1` as `1.4.0-rc.1`,
-and compare it with the other version files like any version.
+and compare it with the other version files like any version. `plan` and `prepare` show each
+file's versions in its spelling, such as `pyproject.toml  1.3.0 -> 1.4.0rc1`.
 
 ## Other formats
 
