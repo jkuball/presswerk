@@ -986,9 +986,23 @@ enum VersionState {
 #[derive(Debug)]
 struct Inspection {
     version: VersionState,
-    /// The version that the upload tag points to in the package document.
+    /// The version that the upload tag points to.
     tag: Option<String>,
+    /// Whether `tag` was read through the dist-tag API rather than from the package document.
+    tag_is_live: bool,
     aliases: Vec<(String, Position)>,
+}
+
+/// What [`NpmPublisher::upload`] found or did.
+#[derive(Debug)]
+enum Upload {
+    /// The version was there before.
+    Existing,
+    /// This run's upload was accepted, with the tag it carried.
+    Written,
+    /// This run's upload failed, but a concurrent run published the same tarball, as the
+    /// inspection after it shows.
+    Landed(Inspection),
 }
 
 /// Publishes one npm package version and moves its aliases.
@@ -1097,14 +1111,13 @@ impl NpmPublisher {
         // Whether an alias still moves decides whether `publish` runs at all, so it is read
         // through the dist-tag API, since a cached package document may lag behind either way.
         // A registry without that API, or one that cannot be read now, leaves the document's view.
-        let dist_tags = if version == VersionState::Matching && !self.declaration.aliases.is_empty()
-        {
-            self.registry
-                .dist_tags(&self.declaration.name)
-                .unwrap_or(packument.dist_tags)
+        let live = if version == VersionState::Matching && !self.declaration.aliases.is_empty() {
+            self.registry.dist_tags(&self.declaration.name).ok()
         } else {
-            packument.dist_tags
+            None
         };
+        let tag_is_live = live.is_some();
+        let dist_tags = live.unwrap_or(packument.dist_tags);
         let aliases = self.alias_positions(&dist_tags, &release.version)?;
         let tag = upload_tag(&self.declaration, &release.version)
             .ok()
@@ -1112,6 +1125,7 @@ impl NpmPublisher {
         Ok(Inspection {
             version,
             tag,
+            tag_is_live,
             aliases,
         })
     }
@@ -1168,7 +1182,7 @@ impl NpmPublisher {
     /// The upload tag of the release, named like an alias. It is `set` only when this run's own
     /// upload carried it. Otherwise it reports where the tag points now, since Presswerk sets it
     /// only with the upload and never moves it afterwards: as the dist-tag API reports it, since
-    /// the package document may lag behind, or as that document shows it without the API.
+    /// the package document may lag behind, or as the newest `inspection` shows it without the API.
     fn tag_step(
         &self,
         release: &Release,
@@ -1179,9 +1193,13 @@ impl NpmPublisher {
         let step = if written {
             AssetStep::Uploaded
         } else {
-            let current = match self.registry.dist_tags(&self.declaration.name) {
-                Ok(dist_tags) => dist_tags.get(&tag).cloned(),
-                Err(_) => inspection.tag.clone(),
+            let current = if inspection.tag_is_live {
+                inspection.tag.clone()
+            } else {
+                match self.registry.dist_tags(&self.declaration.name) {
+                    Ok(dist_tags) => dist_tags.get(&tag).cloned(),
+                    Err(_) => inspection.tag.clone(),
+                }
             };
             match current {
                 Some(current) if current == release.version.to_string() => {
@@ -1198,17 +1216,16 @@ impl NpmPublisher {
         })
     }
 
-    /// Uploads the version if it is missing, and tells whether this run's upload was accepted,
-    /// with the tag it carried. A failed upload is inspected again, since a concurrent run may
-    /// have published the same tarball, possibly with another tag.
+    /// Uploads the version if it is missing. A failed upload is inspected again, since a
+    /// concurrent run may have published the same tarball, possibly with another tag.
     fn upload(
         &self,
         release: &Release,
         local: &LocalPackage,
         inspection: &Inspection,
-    ) -> Result<(AssetStep, bool), PublicationError> {
+    ) -> Result<Upload, PublicationError> {
         match &inspection.version {
-            VersionState::Matching => return Ok((AssetStep::AlreadyUploaded, false)),
+            VersionState::Matching => return Ok(Upload::Existing),
             VersionState::Conflicting(reason) => return Err(PublicationError::new(reason)),
             VersionState::Missing => {}
         }
@@ -1216,13 +1233,16 @@ impl NpmPublisher {
         let tag = upload_tag(declaration, &release.version).map_err(PublicationError::new)?;
         let document = local.publish_document(&declaration.registry, &tag, declaration.access);
         if let Err(error) = self.registry.publish(&declaration.name, &document) {
-            return match self.inspect(release, local).map(|again| again.version) {
-                Ok(VersionState::Matching) => Ok((AssetStep::Uploaded, false)),
-                Ok(VersionState::Conflicting(reason)) => Err(PublicationError::new(reason)),
-                _ => Err(error),
+            return match self.inspect(release, local) {
+                Ok(again) => match again.version {
+                    VersionState::Matching => Ok(Upload::Landed(again)),
+                    VersionState::Conflicting(reason) => Err(PublicationError::new(reason)),
+                    VersionState::Missing => Err(error),
+                },
+                Err(_) => Err(error),
             };
         }
-        Ok((AssetStep::Uploaded, true))
+        Ok(Upload::Written)
     }
 
     /// Moves every alias that points to a lower version or to nothing. Each is read through the
@@ -1314,13 +1334,21 @@ impl Publisher for NpmPublisher {
     fn publish(&self, release: &Release, ctx: &Context) -> Result<ArtifactSteps, PublicationError> {
         let local = self.local(release)?;
         let inspection = self.inspect(release, local)?;
-        let (step, written) = self.upload(release, local, &inspection)?;
+        let upload = self.upload(release, local, &inspection)?;
         let package = ArtifactStep {
             kind: PACKAGE,
             name: self.reference(&release.version),
-            step,
+            step: match upload {
+                Upload::Existing => AssetStep::AlreadyUploaded,
+                Upload::Written | Upload::Landed(_) => AssetStep::Uploaded,
+            },
         };
-        let tag = self.tag_step(release, &inspection, written)?;
+        let tag = match &upload {
+            Upload::Written => self.tag_step(release, &inspection, true)?,
+            Upload::Existing => self.tag_step(release, &inspection, false)?,
+            // Only the inspection after the concurrent upload shows its tag.
+            Upload::Landed(again) => self.tag_step(release, again, false)?,
+        };
         ctx.progress(&package);
         ctx.progress(&tag);
         let mut steps = vec![package, tag];

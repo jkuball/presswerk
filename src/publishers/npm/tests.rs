@@ -877,6 +877,17 @@ fn a_failed_upload_is_inspected_again() {
         .unwrap();
     assert_eq!(published[1].step, AssetStep::Kept("points to 1.1.0".into()));
 
+    // Without the dist-tag API, the package document after the concurrent upload shows its tag.
+    let fake = Fake::default();
+    fake.state().publish_fails = true;
+    fake.state().lands = true;
+    fake.state().no_dist_tag_api = true;
+    let publisher = self::publisher(&fake, declaration(&tarball.path));
+    let published = publisher
+        .publish(&release("1.2.0"), &Context::detached())
+        .unwrap();
+    assert_eq!(published[1].step, AssetStep::AlreadyUploaded);
+
     // Nothing landed: the upload's own error is reported.
     let fake = Fake::default();
     fake.state().publish_fails = true;
