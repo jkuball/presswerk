@@ -747,6 +747,74 @@ fn the_plan_of_a_release_without_publishers_says_so() {
 }
 
 #[test]
+fn the_plan_marks_the_bump_of_each_commit_and_stars_those_that_set_the_next_version() {
+    let repository = GitRepo::new();
+    write_version(&repository, "0.1.0");
+    repository.commit("✨ Add the first feature");
+    repository.annotated_tag("v0.1.0");
+    repository.write("feature", "implemented\n");
+    let feature = repository.commit("✨ Add the second feature");
+    repository.write("fix", "fixed\n");
+    let fix = repository.commit("🐛 Fix the second feature");
+    repository.write("README.md", "documented\n");
+    let docs = repository.commit("📝 Document the feature");
+    let previous = predecessor(&repository, "0.1.0");
+
+    let plan = build_release_plan(
+        repository.path(),
+        evaluated(&repository, "0.1.0"),
+        &GitCliffAnalyzer,
+        "2026-11-05",
+        |_, _, _| Ok(Some(previous.clone())),
+    )
+    .unwrap();
+
+    assert!(render_plan(&plan).contains(&format!(
+        concat!(
+            "analyzed commits   3\n",
+            "  1 minor, 1 patch, 1 none\n",
+            "   {}  📝 Document the feature\n",
+            " p {}  🐛 Fix the second feature\n",
+            "*m {}  ✨ Add the second feature\n",
+            "next version       0.2.0\n",
+        ),
+        &docs[..7],
+        &fix[..7],
+        &feature[..7],
+    )));
+}
+
+#[test]
+fn the_plan_stars_no_commit_when_none_bumps_the_version() {
+    let repository = GitRepo::new();
+    write_version(&repository, "0.1.0");
+    repository.commit("✨ Add the first feature");
+    repository.annotated_tag("v0.1.0");
+    repository.write("README.md", "documented\n");
+    let docs = repository.commit("📝 Document the feature");
+    let previous = predecessor(&repository, "0.1.0");
+
+    let plan = build_release_plan(
+        repository.path(),
+        evaluated(&repository, "0.1.0"),
+        &GitCliffAnalyzer,
+        "2026-11-05",
+        |_, _, _| Ok(Some(previous.clone())),
+    )
+    .unwrap();
+
+    assert!(render_plan(&plan).contains(&format!(
+        concat!(
+            "analyzed commits   1\n",
+            "  1 none\n",
+            "   {}  📝 Document the feature\n",
+            "next version       none",
+        ),
+        &docs[..7],
+    )));
+}
+
+#[test]
 fn the_plan_lists_each_publisher_with_its_release_and_assets() {
     let repository = GitRepo::new();
     write_version(&repository, "0.0.0");

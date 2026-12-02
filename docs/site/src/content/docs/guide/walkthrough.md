@@ -200,7 +200,8 @@ $ nix run --inputs-from . presswerk -- plan
 commit             3f621b7d7e693013a68f2849465f43193f474967
 previous release   none (implicit 0.0.0 baseline)
 analyzed commits   1
-  3f621b7  ✨ Add the first command
+  1 minor
+*m 3f621b7  ✨ Add the first command
 next version       0.1.0
 
 version files
@@ -214,6 +215,10 @@ notes
 
 Nothing written. Run `presswerk prepare` to commit 0.1.0.
 ```
+
+Below their count, `plan` sums up the analyzed commits by bump level. Each commit starts with
+its level, `M` for major, `m` for minor, `p` for patch, or nothing, and a `*` marks the commits
+on the highest level shown.
 
 `plan` reads committed `HEAD`. If the working tree is dirty, it warns and still excludes those local
 changes. See the [CLI reference](/reference/cli/) for command arguments and defaults.
