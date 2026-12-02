@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- 🐛 `plan` and `prepare` show each version file's versions in the file's spelling, such as
+  `1.4.0rc1` for `spelling = "pep440"`, as `prepare` writes them.
+
 ## [0.24.0] - 2026-12-02
 
 - ✨ Version files now take `spelling = "pep440"`, which writes and reads versions such as

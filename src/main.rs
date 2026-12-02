@@ -111,7 +111,7 @@ fn run() -> Result<bool> {
                             [
                                 "version".into(),
                                 file.path.clone(),
-                                format!("{} -> {}", file.current, file.next),
+                                format!("{} -> {}", file.current_spelled, file.next_spelled),
                             ]
                         })
                         .collect();

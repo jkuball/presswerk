@@ -23,6 +23,11 @@ pub trait VersionFileWriter {
     fn read_version(&self, contents: &str) -> Result<Version, VersionFileError>;
 
     fn write_version(&self, contents: &str, version: &Version) -> Result<String, VersionFileError>;
+
+    /// `version` as this file spells it, such as `1.4.0rc1` for the PEP 440 spelling.
+    fn spell(&self, version: &Version) -> Result<String, VersionFileError> {
+        Ok(version.to_string())
+    }
 }
 
 /// The files of the commit that version files are read from, for writers that look beyond their
@@ -72,9 +77,17 @@ impl<T: VersionFileWriter + ?Sized> VersionFileWriter for &T {
     fn write_version(&self, contents: &str, version: &Version) -> Result<String, VersionFileError> {
         (**self).write_version(contents, version)
     }
+
+    fn spell(&self, version: &Version) -> Result<String, VersionFileError> {
+        (**self).spell(version)
+    }
 }
 
 impl VersionFileWriter for TomlVersionFile {
+    fn spell(&self, version: &Version) -> Result<String, VersionFileError> {
+        write_spelled(&self.path, self.spelling, version)
+    }
+
     fn path(&self) -> &str {
         &self.path
     }
@@ -168,6 +181,10 @@ impl JsonVersionFile {
 }
 
 impl VersionFileWriter for JsonVersionFile {
+    fn spell(&self, version: &Version) -> Result<String, VersionFileError> {
+        write_spelled(&self.path, self.spelling, version)
+    }
+
     fn path(&self) -> &str {
         &self.path
     }
@@ -187,6 +204,10 @@ impl VersionFileWriter for JsonVersionFile {
 }
 
 impl VersionFileWriter for PlainVersionFile {
+    fn spell(&self, version: &Version) -> Result<String, VersionFileError> {
+        write_spelled(&self.path, self.spelling, version)
+    }
+
     fn path(&self) -> &str {
         &self.path
     }
@@ -232,6 +253,10 @@ impl RegexVersionFile {
 }
 
 impl VersionFileWriter for RegexVersionFile {
+    fn spell(&self, version: &Version) -> Result<String, VersionFileError> {
+        write_spelled(&self.path, self.spelling, version)
+    }
+
     fn path(&self) -> &str {
         &self.path
     }

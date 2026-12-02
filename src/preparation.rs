@@ -25,6 +25,10 @@ pub struct VersionFileChange {
     pub path: String,
     pub current: Version,
     pub next: Version,
+    /// `current` in the file's spelling.
+    pub current_spelled: String,
+    /// `next` in the file's spelling, as `prepare` writes it.
+    pub next_spelled: String,
 }
 
 #[derive(Debug, Clone)]
@@ -484,6 +488,8 @@ pub fn build_release_plan_with_pre(
             )?;
             version_files.push(VersionFileChange {
                 path: writer.path().into(),
+                current_spelled: writer.spell(&current)?,
+                next_spelled: writer.spell(next_version)?,
                 current,
                 next: next_version.clone(),
             });
@@ -704,7 +710,11 @@ pub fn render_plan(plan: &ReleasePlan) -> String {
             let _ = writeln!(output, "next version       {version}");
             output.push_str("\nversion files\n");
             for file in &plan.version_files {
-                let _ = writeln!(output, "  {}  {} -> {}", file.path, file.current, file.next);
+                let _ = writeln!(
+                    output,
+                    "  {}  {} -> {}",
+                    file.path, file.current_spelled, file.next_spelled
+                );
             }
         }
         None => output.push_str("next version       none (no release-worthy commits)\n"),
