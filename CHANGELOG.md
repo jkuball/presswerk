@@ -1,12 +1,27 @@
 # Changelog
 
-## [Unreleased]
+## [0.24.2] - 2026-12-02
 
 - 📝 The docs say why the PEP 440 spelling is recommended for Python version files.
 - 📝 The npm reference shows how to publish to Google Artifact Registry and no longer says that
   its dist-tag API may be missing: aliases work there.
 - 🐛 `publish` shows the notes and warnings a publisher reports while it runs, such as those of a
   crates registry, instead of dropping them.
+
+<details>
+<summary>Commits (9)</summary>
+
+- 🐛 Show the warnings publishers report during publish
+- 📝 (npm): Say what happens when a concurrent run sets an Artifact Registry alias first
+- 📝 (npm): Show Google Artifact Registry with its dist-tag API
+- 📝 (docs): Drop the pre-release checklist and the normalization table
+- 📝 (docs): Name the tested build backends only for 1.4.0-rc.1
+- 📝 (docs): Separate the PEP 440 spelling from how Python tools normalize SemVer
+- 📝 (docs): List what to check before the first pre-release
+- 📝 (docs): Say why Python version files should use the PEP 440 spelling
+- ✅ Assert that a publisher's note reaches the publish events
+
+</details>
 
 ## [0.24.1] - 2026-12-02
 
