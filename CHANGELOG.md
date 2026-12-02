@@ -1,9 +1,18 @@
 # Changelog
 
-## [Unreleased]
+## [0.24.4] - 2026-12-02
 
 - 💄 `plan` counts the analyzed commits by bump level, marks each commit with its level, and stars
   the commits on the highest level shown.
+
+<details>
+<summary>Commits (3)</summary>
+
+- 💄 (plan): Mark each analyzed commit with its bump level and star those that set the next version
+- 📝 (plan): Describe the star as the highest bump level shown
+- 📝 (docs): Show the bump markers of analyzed commits in the plan examples
+
+</details>
 
 ## [0.24.3] - 2026-12-02
 
