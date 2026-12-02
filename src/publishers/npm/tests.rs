@@ -1555,13 +1555,77 @@ fn the_throwaway_upload_tag_is_reserved() {
         let error = declaration.validate().unwrap_err();
         assert!(error.contains("is reserved"), "{error}");
     }
-    let mut declaration = declaration("/nix/store/package.tgz");
+
+    // A pre-release that derives the name is refused only under `--impure`.
+    let tarball = write_tarball("@scope/pi-extension", "1.2.0-presswerk-upload.1");
+    let mut declaration = declaration(&tarball.path);
     declaration.tag = None;
     declaration.aliases = vec![];
-    let error = upload_tag(
-        &declaration,
-        &Version::parse("1.2.0-presswerk-upload.1").unwrap(),
-    )
-    .unwrap_err();
+    let version = Version::parse("1.2.0-presswerk-upload.1").unwrap();
+    assert_eq!(upload_tag(&declaration, &version).unwrap(), UPLOAD_TAG);
+    let fake = Fake::default();
+    let error = impure(&fake, declaration.clone())
+        .publish(&release("1.2.0-presswerk-upload.1"), &Context::detached())
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("reserves for its uploads"), "{error}");
+    assert!(fake.state().published.is_empty());
+    publisher(&fake, declaration)
+        .publish(&release("1.2.0-presswerk-upload.1"), &Context::detached())
+        .unwrap();
+}
+
+#[test]
+fn a_throwaway_tag_left_after_the_tag_moved_is_removed_by_the_next_impure_run() {
+    let tarball = write_tarball("@scope/pi-extension", "1.2.0-pr217.2");
+    // The crashed run moved the tag, then died before it removed its throwaway tag.
+    let fake = Fake::default()
+        .with_version("1.2.0-pr217.2", Some(integrity(&tarball.bytes)))
+        .with_dist_tag("pr-217", "1.2.0-pr217.2")
+        .with_dist_tag(UPLOAD_TAG, "1.2.0-pr217.2");
+    let publisher: Box<dyn Publisher> = Box::new(impure(&fake, preview_declaration(&tarball)));
+    let release = release("1.2.0-pr217.2");
+    let ctx = Context::detached();
+
+    // Pending, so `publish` runs the publisher rather than only reporting complete steps.
+    assert_eq!(
+        publisher.state(&release, &ctx).unwrap(),
+        PublisherState::AliasesPending
+    );
+    let published = publisher.publish(&release, &ctx).unwrap();
+    assert_eq!(published[1].step, AssetStep::AlreadyUploaded);
+    assert_eq!(fake.state().dist_tags_removed, [UPLOAD_TAG]);
+    assert_eq!(
+        publisher.state(&release, &ctx).unwrap(),
+        PublisherState::Published
+    );
+}
+
+#[test]
+fn an_impure_check_fails_when_the_dist_tags_cannot_be_read_now() {
+    let tarball = write_tarball("@scope/pi-extension", "1.2.0-pr217.2");
+    // A crashed run uploaded the tarball but never set the tag.
+    let fake = Fake::default().with_version("1.2.0-pr217.2", Some(integrity(&tarball.bytes)));
+    fake.state().dist_tags_unreadable = true;
+    let publisher = impure(&fake, preview_declaration(&tarball));
+    let release = release("1.2.0-pr217.2");
+
+    let error = publisher
+        .state(&release, &Context::detached())
+        .unwrap_err()
+        .to_string();
+    assert_eq!(error, "HTTP 503");
+    assert!(
+        publisher
+            .complete_steps(&release, &Context::detached())
+            .is_err()
+    );
+
+    // A registry without the dist-tag API is no failure: the document's view stands.
+    fake.state().dist_tags_unreadable = false;
+    fake.state().no_dist_tag_api = true;
+    assert_eq!(
+        publisher.state(&release, &Context::detached()).unwrap(),
+        PublisherState::Published
+    );
 }

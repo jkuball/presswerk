@@ -936,11 +936,6 @@ pub fn upload_tag(declaration: &NpmDeclaration, version: &Version) -> Result<Str
         return Ok(tag.clone());
     }
     let identifier = version.pre.as_str().split('.').next().unwrap_or_default();
-    if identifier == UPLOAD_TAG {
-        return Err(format!(
-            "npm cannot upload pre-release {version} with the dist-tag {UPLOAD_TAG:?}, its first pre-release identifier, which `publish --impure` reserves for its uploads"
-        ));
-    }
     if identifier == "latest" {
         return Err(format!(
             "npm cannot upload pre-release {version} with the dist-tag \"latest\", its first pre-release identifier; latest only follows final versions"
@@ -1025,7 +1020,8 @@ struct Inspection {
     tag: Option<String>,
     /// Whether `tag` was read through the dist-tag API rather than from the package document.
     tag_is_live: bool,
-    /// Whether `publish --impure` still moves the tag forward to the release.
+    /// Whether `publish --impure` still moves the tag forward to the release, or removes a
+    /// throwaway tag that a run left behind.
     tag_moves: bool,
     aliases: Vec<(String, Position)>,
 }
@@ -1148,10 +1144,18 @@ impl NpmPublisher {
         // Whether an alias still moves decides whether `publish` runs at all, so it is read
         // through the dist-tag API, since a cached package document may lag behind either way.
         // A registry without that API, or one that cannot be read now, leaves the document's view.
+        // Under `--impure`, the tag and a leftover throwaway tag decide it too, and a registry that
+        // has the API but cannot answer now fails the check rather than hide a repair.
         let live = if version == VersionState::Matching
             && (self.impure || !self.declaration.aliases.is_empty())
         {
-            self.registry.dist_tags(&self.declaration.name).ok()
+            match self.registry.dist_tags(&self.declaration.name) {
+                Ok(dist_tags) => Some(dist_tags),
+                Err(DistTagError::Failed(reason)) if self.impure => {
+                    return Err(PublicationError::new(reason));
+                }
+                Err(_) => None,
+            }
         } else {
             None
         };
@@ -1163,12 +1167,14 @@ impl NpmPublisher {
             .as_ref()
             .and_then(|tag| dist_tags.get(tag).cloned());
         // Under `--impure`, the tag follows the newest upload like an alias, but only as far as
-        // the dist-tag API shows it, since nothing else can move it.
+        // the dist-tag API shows it, since nothing else can move it. A throwaway tag that a run
+        // left behind, even after it moved the tag, keeps the release pending until one removes it.
         let tag_moves = self.impure
             && tag_is_live
-            && upload_tag.is_some_and(|tag| {
-                alias_position(&dist_tags, &tag, &release.version, true).moves()
-            });
+            && (dist_tags.contains_key(UPLOAD_TAG)
+                || upload_tag.is_some_and(|tag| {
+                    alias_position(&dist_tags, &tag, &release.version, true).moves()
+                }));
         Ok(Inspection {
             version,
             tag,
@@ -1463,6 +1469,12 @@ impl Publisher for NpmPublisher {
         let local = self.local(release)?;
         let inspection = self.inspect(release, local)?;
         let tag = upload_tag(&self.declaration, &release.version).map_err(PublicationError::new)?;
+        if self.impure && tag == UPLOAD_TAG {
+            return Err(PublicationError::new(format!(
+                "npm cannot upload {} under publish --impure with the dist-tag {UPLOAD_TAG:?}, which it reserves for its uploads",
+                self.reference(&release.version)
+            )));
+        }
         let forward = self.impure && self.dist_tag_api(&tag, ctx)?;
         let upload = self.upload(
             release,

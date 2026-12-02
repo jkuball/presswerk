@@ -2,8 +2,10 @@
 
 ## [Unreleased]
 
-- ✨ Under `publish --impure`, the npm dist-tag of an upload moves only forward, so an older build
-  that finishes last no longer takes a pull request's tag back.
+- ✨ Under `publish --impure`, an npm upload carries a throwaway dist-tag and Presswerk then moves
+  the declared tag through the dist-tag API only to a higher version, so an older build that
+  finishes last leaves a newer build's tag, except in a narrow race between reading and writing it
+  and on registries without that API, where the last upload still wins.
 
 ## [0.24.4] - 2026-12-02
 
