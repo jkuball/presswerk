@@ -185,8 +185,9 @@ file's versions in its spelling, such as `pyproject.toml  1.3.0 -> 1.4.0rc1`.
 
 The PEP 440 spelling is recommended for Python files, not required. The build backends
 hatchling, poetry-core, setuptools, flit, and pdm-backend accept `1.4.0-rc.1` in `pyproject.toml`
-and normalize it to `1.4.0rc1`, silently except for flit, which warns. The [Python publisher](/reference/publishers/python/) compares versions by PEP 440 and
-accepts the built distributions either way. A SemVer spelling there is therefore no bug, but the
+and normalize it to `1.4.0rc1`, silently except for flit, which warns. The
+[Python publisher](/reference/publishers/python/) compares versions by PEP 440 and accepts the
+built distributions either way. A SemVer spelling there is therefore no bug, but the
 PEP 440 spelling avoids three problems:
 
 - The file holds the same version as the built distributions and PyPI. The
@@ -198,17 +199,6 @@ PEP 440 spelling avoids three problems:
   [PEP 440 normalization](https://packaging.python.org/en/latest/specifications/version-specifiers/),
   or are invalid. A file spelled in SemVer passes such a version, such as a hand-made
   `1.4.0-dev.1`, on to the build, while the `"pep440"` spelling makes `prepare` fail first.
-
-The table under [Spelling](#spelling) lists every version that the `"pep440"` spelling writes.
-The following table instead shows how Python tools normalize other SemVer labels in a file spelled
-in SemVer:
-
-| SemVer | PEP 440 | Effect |
-| --- | --- | --- |
-| `1.4.0-1`, `1.4.0-post.1`, `1.4.0-rev.1`, `1.4.0-r.1` | `1.4.0.post1` | A post-release that sorts after `1.4.0` |
-| `1.4.0-dev.1` | `1.4.0.dev1` | Sorts before `1.4.0a1`, while SemVer sorts it after `1.4.0-beta.1` |
-| `1.4.0-pre.1`, `1.4.0-preview.1`, `1.4.0-c.1` | `1.4.0rc1` | The same version as `1.4.0-rc.1` |
-| `1.4.0-canary.1`, `1.4.0-nightly.1`, `1.4.0-SNAPSHOT`, `1.4.0-rc.1.2` | none | Invalid; the build fails |
 
 ## Other formats
 

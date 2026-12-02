@@ -154,20 +154,6 @@ the next release there would propose the same version again. Prepare them on the
 instead. Whatever is merged during a series ends up in its next pre-release and in the final
 release; a freeze is your team's own choice.
 
-### Before the first pre-release
-
-Before the first `prepare --pre`, check the declaration for:
-
-- An [npm publisher](/reference/publishers/npm/#tag-and-aliases) with `tag = "latest"`, which fails
-  every pre-release. Leave `tag` unset: final versions then get `latest`, and pre-releases their
-  first identifier, such as `rc`.
-- Python version files without `spelling = "pep440"`, which get `1.4.0-rc.1` instead of
-  `1.4.0rc1`. Builds accept both, but the PEP 440 spelling is
-  [recommended](/reference/version-files/#pep-440-for-python-files).
-
-`plan --pre rc` shows the pre-release with its version files and publishers without writing
-anything.
-
 ## Describe commits as versions
 
 A build of a commit that is no release, such as a pull-request build, may want to name its artifacts
