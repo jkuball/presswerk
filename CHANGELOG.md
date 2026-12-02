@@ -1,9 +1,17 @@
 # Changelog
 
-## [Unreleased]
+## [0.24.1] - 2026-12-02
 
 - 🐛 `plan` and `prepare` show each version file's versions in the file's spelling, such as
   `1.4.0rc1` for `spelling = "pep440"`, as `prepare` writes them.
+
+<details>
+<summary>Commits (2)</summary>
+
+- 🐛 Show version files in their spelling in plan and prepare
+- 📝 (docs): Say that plan shows version files in their spelling
+
+</details>
 
 ## [0.24.0] - 2026-12-02
 
