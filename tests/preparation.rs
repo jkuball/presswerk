@@ -6,7 +6,7 @@ use presswerk::analysis::GitCliffAnalyzer;
 use presswerk::declaration::{
     Analyzer, BadgeOptions, BadgeVersionFile, CargoLockVersionFile, CargoWorkspaceVersionFile,
     Changelog, ConventionalAnalyzer, GitmojiAnalyzer, JsonVersionFile, Publishers,
-    ReleaseDeclaration, Tag, TomlVersionFile, VersionFile,
+    ReleaseDeclaration, Spelling, Tag, TomlVersionFile, VersionFile,
 };
 use presswerk::evaluation::EvaluatedReleaseDeclaration;
 use presswerk::preparation::{
@@ -1213,6 +1213,62 @@ fn prepares_a_release_candidate_series_and_promotes_it() {
     assert_eq!(
         repository.git(["show", "HEAD:Cargo.toml"]),
         "[package]\nname = \"example\"\nversion = \"1.4.0\""
+    );
+}
+
+/// Plans like [`plan_with_pre`] with a PEP 440 spelled `python/pyproject.toml` beside
+/// `Cargo.toml`.
+fn plan_with_pyproject(
+    repository: &GitRepo,
+    current: &str,
+    pre: Option<PreReleaseIdentifier>,
+) -> ReleasePlan {
+    let mut evaluated = evaluated(repository, current);
+    evaluated
+        .declaration
+        .version_files
+        .push(VersionFile::Toml(TomlVersionFile {
+            path: "python/pyproject.toml".into(),
+            toml: "project.version".into(),
+            spelling: Spelling::Pep440,
+        }));
+    build_release_plan_with_pre(
+        repository.path(),
+        evaluated,
+        &GitCliffAnalyzer,
+        "2026-11-05",
+        pre,
+        |_, version, _| Ok(Some(predecessor(repository, &version.to_string()))),
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_plan_shows_each_version_file_in_its_spelling() {
+    let repository = final_release_1_3_0();
+    repository.write(
+        "python/pyproject.toml",
+        "[project]\nname = \"example\"\nversion = \"1.3.0\"\n",
+    );
+    repository.write("export", "implemented\n");
+    repository.commit("✨ Add export");
+
+    let plan = plan_with_pyproject(&repository, "1.3.0", Some(PreReleaseIdentifier::Rc));
+    let rendered = render_plan(&plan);
+    assert!(rendered.contains("  Cargo.toml  1.3.0 -> 1.4.0-rc.1\n"));
+    assert!(rendered.contains("  python/pyproject.toml  1.3.0 -> 1.4.0rc1\n"));
+    assert_eq!(prepare_and_tag(&repository, &plan), "1.4.0-rc.1");
+
+    repository.write("export", "fixed on macOS\n");
+    repository.commit("🐛 Fix export on macOS");
+    let plan = plan_with_pyproject(&repository, "1.4.0-rc.1", Some(PreReleaseIdentifier::Rc));
+    let rendered = render_plan(&plan);
+    assert!(rendered.contains("  Cargo.toml  1.4.0-rc.1 -> 1.4.0-rc.2\n"));
+    assert!(rendered.contains("  python/pyproject.toml  1.4.0rc1 -> 1.4.0rc2\n"));
+    let file = &plan.version_files[1];
+    assert_eq!(
+        (file.current.to_string(), file.next.to_string()),
+        ("1.4.0-rc.1".into(), "1.4.0-rc.2".into())
     );
 }
 
