@@ -1,5 +1,5 @@
 use crate::analysis::{
-    Analysis, Analyzer, CommitRange, render_release_notes, template_uses_unreleased,
+    Analysis, Analyzer, Bump, CommitRange, render_release_notes, template_uses_unreleased,
 };
 use crate::declaration::{Publishers, ReleaseDeclaration, Tag};
 use crate::evaluation::{EvaluatedReleaseDeclaration, evaluate_release_declaration};
@@ -701,10 +701,7 @@ pub fn render_plan(plan: &ReleasePlan) -> String {
         );
     }
     let _ = writeln!(output, "analyzed commits   {}", plan.analysis.commits.len());
-    for commit in &plan.analysis.commits {
-        let short = &commit.id[..commit.id.len().min(7)];
-        let _ = writeln!(output, "  {short}  {}", commit.subject);
-    }
+    render_analyzed_commits(&mut output, &plan.analysis);
     match &plan.next_version {
         Some(version) => {
             let _ = writeln!(output, "next version       {version}");
@@ -755,6 +752,48 @@ pub fn render_plan(plan: &ReleasePlan) -> String {
         _ => output.push_str("\nNothing written.\n"),
     }
     output
+}
+
+/// Lists the analyzed commits in analysis order below a count per bump level.
+///
+/// Each commit starts with a two-character marker: a star for the commits on the highest bump
+/// level, which set the next version, then `M`, `m`, or `p` for a major, minor, or patch bump,
+/// and nothing for a commit that bumps nothing.
+fn render_analyzed_commits(output: &mut String, analysis: &Analysis) {
+    const LEVELS: [(Option<Bump>, &str, char); 4] = [
+        (Some(Bump::Major), "major", 'M'),
+        (Some(Bump::Minor), "minor", 'm'),
+        (Some(Bump::Patch), "patch", 'p'),
+        (None, "none", ' '),
+    ];
+    let counts: Vec<String> = LEVELS
+        .iter()
+        .filter_map(|(bump, name, _)| {
+            let count = analysis
+                .commits
+                .iter()
+                .filter(|commit| commit.bump() == *bump)
+                .count();
+            (count > 0).then(|| format!("{count} {name}"))
+        })
+        .collect();
+    if !counts.is_empty() {
+        let _ = writeln!(output, "  {}", counts.join(", "));
+    }
+    for commit in &analysis.commits {
+        let bump = commit.bump();
+        let star = if bump.is_some() && bump == analysis.bump {
+            '*'
+        } else {
+            ' '
+        };
+        let letter = LEVELS
+            .iter()
+            .find_map(|(level, _, letter)| (*level == bump).then_some(*letter))
+            .unwrap_or(' ');
+        let short = &commit.id[..commit.id.len().min(7)];
+        let _ = writeln!(output, "{star}{letter} {short}  {}", commit.subject);
+    }
 }
 
 fn ensure_no_higher_reachable_release(

@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- 💄 `plan` counts the analyzed commits by bump level, marks each commit with its level, and stars
+  the commits that set the next version.
+
 ## [0.24.3] - 2026-12-02
 
 - 🐛 `publish` names the dist-tag an npm upload sets, such as `@scope/pkg@pr-217`, with its
