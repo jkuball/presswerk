@@ -229,6 +229,10 @@ fn reports_each_step_as_soon_as_it_completes() {
                 self.log.lock().unwrap().push("upload");
                 ctx.progress(step);
             }
+            ctx.warn(
+                presswerk::publishers::WarningLevel::Note,
+                "a note while publishing",
+            );
             self.published.store(true, Ordering::SeqCst);
             Ok(steps)
         }
@@ -250,6 +254,10 @@ fn reports_each_step_as_soon_as_it_completes() {
         &mut |event| {
             log.lock().unwrap().push(match event {
                 PublishEvent::Started { .. } => "started",
+                PublishEvent::Warning(warning) => {
+                    assert_eq!(warning.to_string(), "note: a note while publishing");
+                    "warning reported"
+                }
                 PublishEvent::Tag { .. } => "tag reported",
                 PublishEvent::Artifact(_) => "upload reported",
                 PublishEvent::Publisher { .. } => "publisher reported",
@@ -269,6 +277,7 @@ fn reports_each_step_as_soon_as_it_completes() {
             "upload reported",
             "upload",
             "upload reported",
+            "warning reported",
             "publisher reported",
         ]
     );
