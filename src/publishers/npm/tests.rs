@@ -863,6 +863,19 @@ fn a_failed_upload_is_inspected_again() {
         .publish(&release("1.2.0"), &Context::detached())
         .unwrap();
     assert_eq!(published[0].step, AssetStep::Uploaded);
+    // The concurrent run set the tag, not this one.
+    assert_eq!(published[1].step, AssetStep::AlreadyUploaded);
+
+    // The concurrent run uploaded with another tag: this one is not claimed.
+    let fake = Fake::default();
+    fake.state().publish_fails = true;
+    fake.state().lands = true;
+    fake.state().live_dist_tags = Some(BTreeMap::from([("presswerk".into(), "1.1.0".into())]));
+    let publisher = self::publisher(&fake, declaration(&tarball.path));
+    let published = publisher
+        .publish(&release("1.2.0"), &Context::detached())
+        .unwrap();
+    assert_eq!(published[1].step, AssetStep::Kept("points to 1.1.0".into()));
 
     // Nothing landed: the upload's own error is reported.
     let fake = Fake::default();
@@ -1290,4 +1303,38 @@ fn a_rerun_names_the_tag_that_still_points_to_the_version() {
             ),
         ]
     );
+}
+
+#[test]
+fn a_rerun_reports_the_tag_as_the_dist_tag_api_shows_it() {
+    let tarball = write_tarball("@scope/pi-extension", "1.2.0-pr217.1");
+    // The package document still shows the tag at this build, but a later build moved it.
+    let fake = Fake::default()
+        .with_version("1.2.0-pr217.1", Some(integrity(&tarball.bytes)))
+        .with_dist_tag("pr-217", "1.2.0-pr217.1");
+    fake.state().live_dist_tags = Some(BTreeMap::from([("pr-217".into(), "1.2.0-pr217.2".into())]));
+    let mut declaration = declaration(&tarball.path);
+    declaration.tag = Some("pr-217".into());
+    declaration.aliases = vec![];
+    let publisher = publisher(&fake, declaration);
+    let release = release("1.2.0-pr217.1");
+
+    for steps in [
+        publisher
+            .complete_steps(&release, &Context::detached())
+            .unwrap(),
+        publisher.publish(&release, &Context::detached()).unwrap(),
+    ] {
+        assert_eq!(
+            steps[1].step,
+            AssetStep::Kept("points to 1.2.0-pr217.2".into())
+        );
+    }
+
+    // Without the dist-tag API, the package document is all there is.
+    fake.state().no_dist_tag_api = true;
+    let steps = publisher
+        .complete_steps(&release, &Context::detached())
+        .unwrap();
+    assert_eq!(steps[1].step, AssetStep::AlreadyUploaded);
 }
