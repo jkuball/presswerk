@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 - 📝 The docs say why the PEP 440 spelling is recommended for Python version files.
+- 📝 The npm reference shows how to publish to Google Artifact Registry and no longer says that
+  its dist-tag API may be missing: aliases work there.
 
 ## [0.24.1] - 2026-12-02
 

@@ -152,11 +152,18 @@ be given as `username.value`.
 - **GitHub Packages:** `registry = "https://npm.pkg.github.com";` with `token.env = "GITHUB_TOKEN";`
   in GitHub Actions. The workflow needs the `packages: write` permission, and the package's scope
   must be the repository's owner.
+- **Google Artifact Registry:** `registry = "https://<location>-npm.pkg.dev/<project>/<repository>/";`
+  with `username.value = "_json_key_base64";` and a base64-encoded service account key as
+  `password`, such as `password.env = "GOOGLE_APPLICATION_CREDENTIALS_JSON_BASE64";`. Its dist-tag
+  API reads, sets, and removes tags, so aliases work. Setting a tag to the version it already
+  points to answers 400 "already exists". Presswerk skips the write when the read before it already
+  shows the version; if a concurrent run sets it in between, the alias reports a warning that a
+  rerun clears.
 - **Verdaccio:** a local registry for trying out a release, such as
   `registry = "http://localhost:4873";` with `username` and `password` of a Verdaccio user.
 
-Registries without the dist-tag API, possibly Google Artifact Registry and GitHub Packages, leave
-the aliases unset with a warning. Leave `tag` unset and declare no aliases there.
+Registries without the dist-tag API, possibly GitHub Packages, leave the aliases unset with a
+warning. Leave `tag` unset and declare no aliases there.
 
 ## Impure publication
 
