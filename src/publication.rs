@@ -4,7 +4,7 @@ use crate::classification::{CommitClassification, classify_commit};
 use crate::declaration::{DeclarationError, ReleaseDeclaration, UNSTABLE_SCHEMA_VERSION};
 use crate::evaluation::{EvaluationError, evaluate_release_declaration};
 pub use crate::publishers::Publisher;
-use crate::publishers::{Completeness, Context, Labels, Session};
+use crate::publishers::{Completeness, Context, Labels, Session, Warning};
 use crate::release_commit::TrustedPredecessor;
 use git2::{ErrorCode, ObjectType, Oid, Repository, Signature};
 use semver::Version;
@@ -229,6 +229,8 @@ pub type ArtifactSteps = Vec<ArtifactStep>;
 pub enum PublishEvent<'a> {
     /// Publishing starts; nothing has been written yet.
     Started { tag: &'a str, commit: &'a str },
+    /// Something a publisher notes while it runs, such as a registry that lacks an API.
+    Warning(&'a Warning),
     /// The Git tag is complete.
     Tag { tag: &'a str, step: TagStep },
     /// One artifact of the publisher that runs now is complete.
@@ -1159,7 +1161,12 @@ fn complete_publisher(
     let report = |artifact: &ArtifactStep| {
         report_publish_event(progress, PublishEvent::Artifact(artifact));
     };
-    let ctx = Context::new(session, &publisher.name).with_progress(&report);
+    let warn = |warning: Warning| {
+        report_publish_event(progress, PublishEvent::Warning(&warning));
+    };
+    let ctx = Context::new(session, &publisher.name)
+        .with_progress(&report)
+        .with_warnings(&warn);
     let artifacts = if step == PublisherStep::AlreadyPublished {
         let artifacts = publisher.publisher.complete_steps(release, &ctx)?;
         for artifact in &artifacts {

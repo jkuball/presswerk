@@ -250,6 +250,7 @@ fn reports_each_step_as_soon_as_it_completes() {
         &mut |event| {
             log.lock().unwrap().push(match event {
                 PublishEvent::Started { .. } => "started",
+                PublishEvent::Warning(_) => "warning",
                 PublishEvent::Tag { .. } => "tag reported",
                 PublishEvent::Artifact(_) => "upload reported",
                 PublishEvent::Publisher { .. } => "publisher reported",

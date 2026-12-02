@@ -275,6 +275,10 @@ fn print_publish_event(event: PublishEvent<'_>) {
             outln!("Publishing {tag} from {}", short_commit(commit));
             return;
         }
+        PublishEvent::Warning(warning) => {
+            errln!("{warning}");
+            return;
+        }
         PublishEvent::Tag { tag, step } => {
             let status = match step {
                 TagStep::Pushed => "pushed",
