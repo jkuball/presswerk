@@ -156,8 +156,9 @@ be given as `username.value`.
   with `username.value = "_json_key_base64";` and a base64-encoded service account key as
   `password`, such as `password.env = "GOOGLE_APPLICATION_CREDENTIALS_JSON_BASE64";`. Its dist-tag
   API reads, sets, and removes tags, so aliases work. Setting a tag to the version it already
-  points to answers 400 "already exists", which Presswerk never asks for, since it reads each alias
-  first and leaves one that is already in place.
+  points to answers 400 "already exists". Presswerk skips the write when the read before it already
+  shows the version; if a concurrent run sets it in between, the alias reports a warning that a
+  rerun clears.
 - **Verdaccio:** a local registry for trying out a release, such as
   `registry = "http://localhost:4873";` with `username` and `password` of a Verdaccio user.
 
