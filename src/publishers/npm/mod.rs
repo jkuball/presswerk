@@ -1114,6 +1114,16 @@ impl NpmPublisher {
         release: &Release,
         local: &LocalPackage,
     ) -> Result<Inspection, PublicationError> {
+        // Every check and every publication inspects first, so a run that cannot work fails
+        // before any publisher writes.
+        if self.impure
+            && upload_tag(&self.declaration, &release.version).is_ok_and(|tag| tag == UPLOAD_TAG)
+        {
+            return Err(PublicationError::new(format!(
+                "npm cannot upload {} under publish --impure with the dist-tag {UPLOAD_TAG:?}, which it reserves for its uploads",
+                self.reference(&release.version)
+            )));
+        }
         let packument = self
             .registry
             .packument(&self.declaration.name)?
@@ -1469,12 +1479,6 @@ impl Publisher for NpmPublisher {
         let local = self.local(release)?;
         let inspection = self.inspect(release, local)?;
         let tag = upload_tag(&self.declaration, &release.version).map_err(PublicationError::new)?;
-        if self.impure && tag == UPLOAD_TAG {
-            return Err(PublicationError::new(format!(
-                "npm cannot upload {} under publish --impure with the dist-tag {UPLOAD_TAG:?}, which it reserves for its uploads",
-                self.reference(&release.version)
-            )));
-        }
         let forward = self.impure && self.dist_tag_api(&tag, ctx)?;
         let upload = self.upload(
             release,

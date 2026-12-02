@@ -1563,16 +1563,36 @@ fn the_throwaway_upload_tag_is_reserved() {
     declaration.aliases = vec![];
     let version = Version::parse("1.2.0-presswerk-upload.1").unwrap();
     assert_eq!(upload_tag(&declaration, &version).unwrap(), UPLOAD_TAG);
+    let release = release("1.2.0-presswerk-upload.1");
+    let ctx = Context::detached();
     let fake = Fake::default();
-    let error = impure(&fake, declaration.clone())
-        .publish(&release("1.2.0-presswerk-upload.1"), &Context::detached())
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("reserves for its uploads"), "{error}");
+    let refused = impure(&fake, declaration.clone());
+    // The check before any publisher writes refuses it, also when the version already exists
+    // and `publish` would not run the publisher at all.
+    for error in [
+        refused.state(&release, &ctx).unwrap_err(),
+        refused.publish(&release, &ctx).unwrap_err(),
+    ] {
+        assert!(
+            error.to_string().contains("reserves for its uploads"),
+            "{error}"
+        );
+    }
     assert!(fake.state().published.is_empty());
-    publisher(&fake, declaration)
-        .publish(&release("1.2.0-presswerk-upload.1"), &Context::detached())
-        .unwrap();
+    let existing =
+        Fake::default().with_version("1.2.0-presswerk-upload.1", Some(integrity(&tarball.bytes)));
+    existing.state().no_dist_tag_api = true;
+    let error = impure(&existing, declaration.clone())
+        .state(&release, &ctx)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("reserves for its uploads"),
+        "{error}"
+    );
+
+    let pure = publisher(&fake, declaration);
+    assert_eq!(pure.state(&release, &ctx).unwrap(), PublisherState::Missing);
+    pure.publish(&release, &ctx).unwrap();
 }
 
 #[test]
