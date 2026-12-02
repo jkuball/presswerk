@@ -1,3 +1,5 @@
+use crate::describe::Format;
+use crate::prerelease::PreReleaseIdentifier;
 use clap::{ArgAction, CommandFactory, Parser, Subcommand};
 use serde::Serialize;
 use std::num::NonZeroUsize;
@@ -13,17 +15,23 @@ pub struct Cli {
 pub enum Command {
     /// Show the release that would be prepared without writing anything.
     Plan {
+        /// Plan a pre-release with this identifier, such as `1.4.0-rc.1`. The commits still decide which number is bumped. A series moves only forward from alpha to beta to rc.
+        #[arg(long, value_name = "ID")]
+        pre: Option<PreReleaseIdentifier>,
         /// Trust one exact previous release whose declaration this CLI cannot read: one released by another tool, or with an unsupported schema version. Like the `trustedPredecessor` option; if both are given, they must name the same release.
         #[arg(long, value_name = "TAG=SHA")]
         trust_predecessor: Option<String>,
     },
     /// Create a release commit from the committed HEAD tree.
     Prepare {
+        /// Make the release a pre-release with this identifier, such as `1.4.0-rc.1`. The commits still decide which number is bumped. A series moves only forward from alpha to beta to rc; without `--pre`, `prepare` promotes a series to its final release.
+        #[arg(long, value_name = "ID")]
+        pre: Option<PreReleaseIdentifier>,
         /// Trust one exact previous release whose declaration this CLI cannot read: one released by another tool, or with an unsupported schema version. Like the `trustedPredecessor` option; if both are given, they must name the same release.
         #[arg(long, value_name = "TAG=SHA")]
         trust_predecessor: Option<String>,
     },
-    /// Publish an exact release candidate.
+    /// Publish an exact release candidate, or with `--impure` a build that is no release.
     Publish {
         /// Stop starting publishers after the first failure.
         #[arg(long)]
@@ -34,6 +42,51 @@ pub enum Command {
         /// Maximum number of publisher nodes to check or publish at once.
         #[arg(long, default_value = "8", value_name = "N")]
         jobs: NonZeroUsize,
+        /// Publish something the commit alone does not determine, such as a build of a branch: no Git tag, no release history, and a pre-release version that no release can take. The publishers still check their remote state, so a retry changes nothing and different bytes under the same version fail.
+        #[arg(long)]
+        impure: bool,
+        /// With `--impure`: the profile to publish, the flake output `presswerk.<NAME>`.
+        #[arg(
+            short,
+            long,
+            value_name = "NAME",
+            default_value = "default",
+            requires = "impure"
+        )]
+        profile: String,
+        /// With `--impure`: an archive that replaces the store paths of one publisher, such as `npm.lib=./lib.tgz`. Repeatable; a Python publisher takes several. Presswerk reads only the version embedded in it.
+        #[arg(long = "artifact", value_name = "PUBLISHER=PATH", requires = "impure")]
+        artifacts: Vec<String>,
+        /// With `--impure`: fills the placeholder `{var.<KEY>}` in the profile's publishers. Repeatable; a placeholder without a value or a value no placeholder uses fails the run.
+        #[arg(long = "var", value_name = "KEY=VALUE", requires = "impure")]
+        variables: Vec<String>,
+        /// With `--impure`: the version to publish, a SemVer pre-release. Required when no artifact carries a version; otherwise every artifact must carry it.
+        #[arg(long, value_name = "VERSION", requires = "impure")]
+        version: Option<String>,
+    },
+    /// Work with the versions of commits.
+    Version {
+        #[command(subcommand)]
+        command: VersionCommand,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum VersionCommand {
+    /// Describe a commit as a version that sorts above the last release.
+    Describe {
+        /// The SemVer pre-release label, a single identifier; `dev` if not given. Not valid with `--format pep440`, and never an identifier of `prepare --pre`, such as `rc`.
+        #[arg(long, value_name = "LABEL")]
+        label: Option<String>,
+        /// How to spell the version: `semver` as `<base>-<label>.<seconds>.g<sha>`, `pep440` as `<base>.dev<N>`.
+        #[arg(long, value_enum, default_value_t = Format::Semver, value_name = "FORMAT")]
+        format: Format,
+        /// Take the committed version plus one patch as the base instead of analyzing the commits since the last release, which needs the history and tags.
+        #[arg(long)]
+        no_analyze: bool,
+        /// Revision of the commit to describe.
+        #[arg(default_value = "HEAD")]
+        revision: String,
     },
 }
 
@@ -59,6 +112,8 @@ pub struct ArgumentReference {
     pub value_names: Vec<String>,
     pub required: bool,
     pub defaults: Vec<String>,
+    /// The only values an option accepts, such as the identifiers of `--pre`.
+    pub possible_values: Vec<String>,
     pub help: Option<String>,
 }
 
@@ -121,6 +176,16 @@ fn argument_reference(argument: &clap::Arg) -> ArgumentReference {
             .iter()
             .map(|value| value.to_string_lossy().into_owned())
             .collect(),
+        possible_values: if takes_value {
+            argument
+                .get_possible_values()
+                .iter()
+                .filter(|value| !value.is_hide_set())
+                .map(|value| value.get_name().to_owned())
+                .collect()
+        } else {
+            Vec::new()
+        },
         help: argument.get_help().map(ToString::to_string),
     }
 }

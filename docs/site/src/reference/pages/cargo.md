@@ -159,6 +159,16 @@ or Nix store and are never printed.
 requires authentication, as private registries can; Presswerk then reads it with the token, as
 Cargo does. Trusted publishing, without a long-lived token, is planned.
 
+## Impure publication
+
+[`presswerk publish --impure`](/guide/impure-publication/) uploads the crate under the pre-release
+version of the run, like a release.
+
+- **Placeholders:** none of its options take `{var.<key>}`.
+- **Artifacts:** `--artifact cargo.<name>=<path>` takes one crate archive (`.crate`). Presswerk reads
+  its version from `package.version` in its top-level `Cargo.toml`, which also names the version of
+  the run when `--version` is not given.
+
 ## Options
 
 <!-- reference:options -->

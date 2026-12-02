@@ -22,6 +22,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 /// Every publisher type this CLI knows, in the order `plan` lists and `publish` reports them.
 pub const TYPES: &[Registration] = &[
@@ -84,6 +85,28 @@ pub trait Publisher: Send + Sync {
     fn labels(&self) -> Labels {
         Labels::default()
     }
+
+    /// Whether this publisher can take part in `publish --impure`, which pushes no Git tag and
+    /// lets aliases move to a pre-release. It fails before anything is written, such as for a
+    /// publisher that needs a tag or an alias that follows only part of the version.
+    fn check_impure(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// The version embedded in an archive that `publish --impure --artifact` names, in the spelling of
+/// its ecosystem.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EmbeddedVersion {
+    SemVer(String),
+    Pep440(String),
+}
+
+/// An archive given with `--artifact`, with the version embedded in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplacedArtifact {
+    pub path: PathBuf,
+    pub version: EmbeddedVersion,
 }
 
 /// A publisher type: the key under `publishers` and how one instance is read from it.
@@ -96,13 +119,52 @@ pub trait PublisherType: Publisher + Sized + 'static {
     /// Parses and validates one instance, without the core's `after` and `claims`. Pure: no
     /// environment, network, or store access.
     fn from_declaration(declaration: &Value) -> Result<Self, DeclarationError>;
+
+    /// Parses an instance of a declaration with `impure = true`, which may relax rules that only
+    /// matter for releases. By default, the same as [`PublisherType::from_declaration`].
+    fn from_impure_declaration(declaration: &Value) -> Result<Self, DeclarationError> {
+        Self::from_declaration(declaration)
+    }
+
+    /// Points the declaration of one instance at archives produced outside the flake, for
+    /// `publish --impure --artifact`, and reads the version embedded in each. `files` are local
+    /// copies to read; `stored` is the store path of the directory that holds the same files under
+    /// the same names, which the declaration must name. The store path follows from the contents,
+    /// so a retry recognizes the same files and other bytes never pass as them, and no file in it
+    /// is executable. Only the version is read; the publisher checks everything else as usual.
+    fn replace_artifacts(
+        _declaration: &mut Value,
+        _files: &[PathBuf],
+        _stored: &Path,
+    ) -> Result<Vec<ReplacedArtifact>, String> {
+        Err(format!(
+            "{} publishers take no --artifact; their artifacts come from the flake",
+            Self::NAME
+        ))
+    }
 }
+
+/// The path of `file` within the stored directory of replaced artifacts.
+pub(crate) fn stored_file(stored: &Path, file: &Path) -> Result<String, String> {
+    let name = file
+        .file_name()
+        .ok_or_else(|| format!("{} has no file name", file.display()))?;
+    Ok(stored.join(name).display().to_string())
+}
+
+/// Decodes one instance of a type, with whether its declaration is impure-only.
+type Decode = fn(&Value, bool) -> Result<Box<dyn Publisher>, DeclarationError>;
+
+/// The signature of [`PublisherType::replace_artifacts`].
+type ReplaceArtifacts = fn(&mut Value, &[PathBuf], &Path) -> Result<Vec<ReplacedArtifact>, String>;
 
 /// A publisher type in [`TYPES`].
 pub struct Registration {
     pub name: &'static str,
     pub aliases: &'static [&'static str],
-    decode: fn(&Value) -> Result<Box<dyn Publisher>, DeclarationError>,
+    decode: Decode,
+    /// [`PublisherType::replace_artifacts`] of the type.
+    pub replace_artifacts: ReplaceArtifacts,
 }
 
 impl Registration {
@@ -112,6 +174,7 @@ impl Registration {
             name: T::NAME,
             aliases: T::ALIASES,
             decode: decode::<T>,
+            replace_artifacts: T::replace_artifacts,
         }
     }
 
@@ -124,8 +187,15 @@ impl Registration {
     }
 }
 
-fn decode<T: PublisherType>(declaration: &Value) -> Result<Box<dyn Publisher>, DeclarationError> {
-    Ok(Box::new(T::from_declaration(declaration)?))
+fn decode<T: PublisherType>(
+    declaration: &Value,
+    impure_only: bool,
+) -> Result<Box<dyn Publisher>, DeclarationError> {
+    Ok(Box::new(if impure_only {
+        T::from_impure_declaration(declaration)?
+    } else {
+        T::from_declaration(declaration)?
+    }))
 }
 
 /// What a release writes for one publisher, for `presswerk plan`.
@@ -217,6 +287,9 @@ pub struct Session {
     /// The version of a trusted predecessor released by another tool, whose leftovers the
     /// release takes over.
     pub trusted_predecessor: Option<Version>,
+    /// Whether this is a `publish --impure` run: no Git tag, and aliases may move to a
+    /// pre-release, still only forward.
+    pub impure: bool,
 }
 
 /// What a publisher gets for one call: the session, its own address, and where to report.
@@ -236,6 +309,7 @@ impl Session {
             secrets: shared::secrets::Secrets::resolve(declaration.publishers.secrets()),
             changelog: declaration.changelog.path.clone(),
             trusted_predecessor: None,
+            impure: false,
         }
     }
 }
@@ -288,7 +362,11 @@ impl<'a> Context<'a> {
 /// The publishers of a declaration, as `publishers.<type>.<name>` JSON. Each type validates its
 /// own instances; the core only knows `after`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Publishers(BTreeMap<String, BTreeMap<String, Value>>);
+pub struct Publishers {
+    instances: BTreeMap<String, BTreeMap<String, Value>>,
+    /// Whether the declaration is impure-only, so its types may relax rules for releases.
+    impure_only: bool,
+}
 
 impl Publishers {
     #[must_use]
@@ -300,7 +378,7 @@ impl Publishers {
     pub fn insert(&mut self, kind: &str, name: &str, declaration: impl Serialize) {
         let declaration =
             serde_json::to_value(declaration).expect("publisher declarations serialize to JSON");
-        self.0
+        self.instances
             .entry(kind.to_owned())
             .or_default()
             .insert(name.to_owned(), declaration);
@@ -309,17 +387,31 @@ impl Publishers {
     /// The declaration of the instance `name` of `kind`, as declared.
     #[must_use]
     pub fn get(&self, kind: &str, name: &str) -> Option<&Value> {
-        self.0.get(kind)?.get(name)
+        self.instances.get(kind)?.get(name)
+    }
+
+    /// The declaration of the instance at `address`, such as `npm.lib`, to change it, by its
+    /// type's current or earlier name.
+    pub fn get_mut(&mut self, address: &str) -> Option<(&'static Registration, &mut Value)> {
+        let (kind, name) = address.split_once('.')?;
+        let registration = Registration::find(kind)?;
+        let declaration = self.instances.get_mut(registration.name)?.get_mut(name)?;
+        Some((registration, declaration))
+    }
+
+    /// Marks the publishers as those of an impure-only declaration.
+    pub fn set_impure_only(&mut self, impure_only: bool) {
+        self.impure_only = impure_only;
     }
 
     /// Removes every instance of `kind`.
     pub fn remove_type(&mut self, kind: &str) {
-        self.0.remove(kind);
+        self.instances.remove(kind);
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.values().all(BTreeMap::is_empty)
+        self.instances.values().all(BTreeMap::is_empty)
     }
 
     /// The claims of every instance, by address, in [`TYPES`] order, then by name. Declarations
@@ -327,7 +419,7 @@ impl Publishers {
     pub fn claims(&self) -> Result<Vec<(String, Claim)>, DeclarationError> {
         let mut claims = Vec::new();
         for registration in TYPES {
-            for (name, declaration) in self.0.get(registration.name).into_iter().flatten() {
+            for (name, declaration) in self.instances.get(registration.name).into_iter().flatten() {
                 let address = format!("{}.{name}", registration.name);
                 let Some(declared) = declaration.get("claims") else {
                     continue;
@@ -368,7 +460,7 @@ impl Publishers {
     }
 
     pub fn nodes(&self) -> Result<Vec<PublisherNode>, DeclarationError> {
-        for kind in self.0.keys() {
+        for kind in self.instances.keys() {
             if Registration::find(kind).is_none() {
                 return Err(shared::incompatible(format!(
                     "unknown publisher type {kind:?}"
@@ -377,7 +469,7 @@ impl Publishers {
         }
         let mut nodes = Vec::new();
         for registration in TYPES {
-            let Some(instances) = self.0.get(registration.name) else {
+            let Some(instances) = self.instances.get(registration.name) else {
                 continue;
             };
             for (name, declaration) in instances {
@@ -406,11 +498,13 @@ impl Publishers {
                     object.remove("claims");
                 }
                 let publisher =
-                    (registration.decode)(&declaration).map_err(|error| match error {
-                        DeclarationError::Invalid(message) => {
-                            DeclarationError::Invalid(format!("{address}: {message}"))
+                    (registration.decode)(&declaration, self.impure_only).map_err(|error| {
+                        match error {
+                            DeclarationError::Invalid(message) => {
+                                DeclarationError::Invalid(format!("{address}: {message}"))
+                            }
+                            other => other,
                         }
-                        other => other,
                     })?;
                 nodes.push(PublisherNode::new(address, publisher, after));
             }
@@ -421,7 +515,7 @@ impl Publishers {
 
 impl Serialize for Publishers {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.serialize(serializer)
+        self.instances.serialize(serializer)
     }
 }
 
@@ -440,7 +534,10 @@ impl<'de> Deserialize<'de> for Publishers {
                 )));
             }
         }
-        Ok(Self(publishers))
+        Ok(Self {
+            instances: publishers,
+            impure_only: false,
+        })
     }
 }
 

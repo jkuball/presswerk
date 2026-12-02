@@ -61,16 +61,18 @@
           };
 
           tag = mkOption {
-            type = types.nonEmptyStr;
+            type = types.nullOr types.nonEmptyStr;
+            default = null;
+            defaultText = lib.literalMD "`latest` for final versions, the first pre-release identifier for pre-releases";
             example = "presswerk";
-            description = "The dist-tag sent with the upload of each version, as every npm publish sends one. It is never moved afterwards: a rerun for a version that already exists does not touch it. A dedicated tag such as `presswerk`, with `latest` among the `aliases`, keeps `latest` moving forward only.";
+            description = "The dist-tag sent with the upload of every version, as every npm publish sends one. Without it, a final version is uploaded with `latest` and a pre-release with its first pre-release identifier, such as `rc` for `1.4.0-rc.1`. A pre-release is never uploaded with `latest`: with `tag = \"latest\"`, it fails before anything is written. The tag is never moved afterwards: a rerun for a version that already exists does not touch it. A dedicated tag such as `presswerk`, with `latest` among the `aliases`, keeps `latest` moving forward only.";
           };
 
           aliases = mkOption {
             type = types.listOf types.nonEmptyStr;
             default = [ ];
             example = [ "latest" "release-{major}.{minor}" ];
-            description = "Dist-tags that follow the release line, such as `latest` or `release-{major}`, set through the registry's dist-tag API. ${aliasLib.rule} A registry without the dist-tag API leaves them unset with a warning.";
+            description = "Dist-tags that follow the release line, such as `latest` or `release-{major}`, set through the registry's dist-tag API. ${aliasLib.rule} ${aliasLib.impureRule} A registry without the dist-tag API leaves them unset with a warning.";
           };
 
           token = mkOption {
@@ -97,9 +99,9 @@
 
         config = {
           declaration = {
-            inherit (config) name package registry access tag aliases;
-          } // lib.filterAttrs (_option: credential: credential != null) {
-            inherit (config) token username password;
+            inherit (config) name package registry access aliases;
+          } // lib.filterAttrs (_option: value: value != null) {
+            inherit (config) tag token username password;
           };
           # One registry holds each version of a package once, and each dist-tag once. A dist-tag
           # never looks like a version, so the keys cannot collide.
@@ -136,8 +138,11 @@
         (name: npm:
           let
             versionLike = builtins.filter looksLikeVersion (renderAliases npm);
+            # The dist-tag that final versions are uploaded with.
+            finalTag = if npm.tag == null then "latest" else npm.tag;
           in
-          [
+          # A disabled publisher is left out of the declaration, so it is not checked either.
+          lib.optionals npm.enable [
             {
               assertion = (npm.token != null) != (npm.username != null && npm.password != null)
                 && (npm.token == null || (npm.username == null && npm.password == null));
@@ -149,7 +154,7 @@
               message = "publishers.npm.${name}.registry must leave out the scheme's default port, so that claims recognize the registry";
             }
             {
-              assertion = !looksLikeVersion npm.tag;
+              assertion = npm.tag == null || !looksLikeVersion npm.tag;
               message = "publishers.npm.${name}.tag ${builtins.toJSON npm.tag} looks like a version or range, which npm refuses as a dist-tag (${distTagRule})";
             }
             (aliasLib.assertion {
@@ -157,13 +162,18 @@
               inherit (npm) aliases;
               hint = "the release's own dist-tag is tag";
             })
+            (aliasLib.impureAssertion {
+              address = "npm.${name}";
+              inherit (npm) aliases;
+              inherit (config) impure;
+            })
             {
               assertion = versionLike == [ ];
               message = "publishers.npm.${name}.aliases render to ${builtins.toJSON versionLike} for version ${publisherLib.sampleVersion}, which look like a version or range, which npm refuses as a dist-tag (${distTagRule})";
             }
             {
-              assertion = !builtins.elem npm.tag (renderAliases npm);
-              message = "publishers.npm.${name}.aliases must not contain the tag ${builtins.toJSON npm.tag}: the tag is set with the upload and never moved";
+              assertion = !builtins.elem finalTag (renderAliases npm);
+              message = "publishers.npm.${name}.aliases must not contain the tag ${builtins.toJSON finalTag}${lib.optionalString (npm.tag == null) " that final versions are uploaded with when tag is unset"}: the tag is set with the upload and never moved";
             }
             {
               assertion = lib.allUnique (renderAliases npm);

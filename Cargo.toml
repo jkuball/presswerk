@@ -30,4 +30,5 @@ url = "2"
 serde_yaml_ng = "0.10.0"
 zstd = "0.14.4"
 zip = { version = "9.8.1", default-features = false, features = ["deflate-flate2"] }
+uv-pep440 = "0.0.102"
 

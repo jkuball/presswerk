@@ -9,7 +9,11 @@ use presswerk::declaration::{
     ReleaseDeclaration, Tag, TomlVersionFile, VersionFile,
 };
 use presswerk::evaluation::EvaluatedReleaseDeclaration;
-use presswerk::preparation::{build_release_plan, is_worktree_dirty, prepare_release, render_plan};
+use presswerk::preparation::{
+    ReleasePlan, build_release_plan, build_release_plan_with_pre, is_worktree_dirty,
+    prepare_release, render_plan,
+};
+use presswerk::prerelease::PreReleaseIdentifier;
 use presswerk::publication::{
     PublicationError, Release, RemoteState, TagPublisher, VerifiedPredecessor,
     verify_predecessor_with,
@@ -35,6 +39,7 @@ fn declaration(version: &str) -> ReleaseDeclaration {
         version_files: vec![VersionFile::Toml(TomlVersionFile {
             path: "Cargo.toml".into(),
             toml: "package.version".into(),
+            spelling: Default::default(),
         })],
         tag: Tag {
             format: "v{version}".into(),
@@ -52,6 +57,7 @@ fn declaration(version: &str) -> ReleaseDeclaration {
         },
         publishers: github_release("owner/project", BTreeMap::new()),
         trusted_predecessor: None,
+        impure: false,
     }
 }
 
@@ -627,6 +633,7 @@ fn prepare_writes_several_keys_of_one_file() {
             .push(VersionFile::Json(JsonVersionFile {
                 path: "package-lock.json".into(),
                 json: key.into(),
+                spelling: Default::default(),
             }));
     }
 
@@ -1007,6 +1014,7 @@ fn prepares_a_cargo_workspace_release() {
         VersionFile::Toml(TomlVersionFile {
             path: "Cargo.toml".into(),
             toml: "workspace.package.version".into(),
+            spelling: Default::default(),
         }),
         VersionFile::CargoWorkspace(CargoWorkspaceVersionFile {
             path: "Cargo.lock".into(),
@@ -1059,6 +1067,7 @@ fn prepares_a_cargo_workspace_and_an_own_version_member_in_one_lock_file() {
         VersionFile::Toml(TomlVersionFile {
             path: "Cargo.toml".into(),
             toml: "workspace.package.version".into(),
+            spelling: Default::default(),
         }),
         VersionFile::CargoWorkspace(CargoWorkspaceVersionFile {
             path: "Cargo.lock".into(),
@@ -1067,6 +1076,7 @@ fn prepares_a_cargo_workspace_and_an_own_version_member_in_one_lock_file() {
         VersionFile::Toml(TomlVersionFile {
             path: "b/Cargo.toml".into(),
             toml: "package.version".into(),
+            spelling: Default::default(),
         }),
         VersionFile::CargoLock(CargoLockVersionFile {
             path: "Cargo.lock".into(),
@@ -1092,5 +1102,242 @@ fn prepares_a_cargo_workspace_and_an_own_version_member_in_one_lock_file() {
         repository
             .git(["show", &format!("{release}:b/Cargo.toml")])
             .contains("version = \"0.2.0\"")
+    );
+}
+
+/// Plans the release of `HEAD` with `--pre` as `pre`, with the tag of `current` as the previous
+/// release.
+fn plan_with_pre(
+    repository: &GitRepo,
+    current: &str,
+    pre: Option<PreReleaseIdentifier>,
+) -> anyhow::Result<ReleasePlan> {
+    build_release_plan_with_pre(
+        repository.path(),
+        evaluated(repository, current),
+        &GitCliffAnalyzer,
+        "2026-11-05",
+        pre,
+        |_, version, _| Ok(Some(predecessor(repository, &version.to_string()))),
+    )
+}
+
+/// Prepares the planned release and tags it as `publish` would; returns its version.
+fn prepare_and_tag(repository: &GitRepo, plan: &ReleasePlan) -> String {
+    prepare_release(plan).unwrap().unwrap();
+    let version = plan.next_version.as_ref().unwrap().to_string();
+    repository.annotated_tag(&format!("v{version}"));
+    version
+}
+
+fn final_release_1_3_0() -> GitRepo {
+    let repository = GitRepo::new();
+    write_version(&repository, "1.3.0");
+    repository.write(
+        "CHANGELOG.md",
+        "# Changelog\n\n## [1.3.0] - 2026-10-01\n\nEarlier release.\n",
+    );
+    repository.commit("🔖 Release v1.3.0");
+    repository.annotated_tag("v1.3.0");
+    repository
+}
+
+fn subjects(plan: &ReleasePlan) -> Vec<&str> {
+    plan.analysis
+        .commits
+        .iter()
+        .map(|commit| commit.subject.as_str())
+        .collect()
+}
+
+#[test]
+fn prepares_a_release_candidate_series_and_promotes_it() {
+    let repository = final_release_1_3_0();
+    repository.write("export", "implemented\n");
+    repository.commit("✨ Add export");
+
+    let plan = plan_with_pre(&repository, "1.3.0", Some(PreReleaseIdentifier::Rc)).unwrap();
+    assert_eq!(plan.series_base, None);
+    assert!(render_plan(&plan).contains("Run `presswerk prepare --pre rc` to commit 1.4.0-rc.1."));
+    assert_eq!(prepare_and_tag(&repository, &plan), "1.4.0-rc.1");
+
+    repository.write("export", "fixed on macOS\n");
+    repository.commit("🐛 Fix export on macOS");
+    let plan = plan_with_pre(&repository, "1.4.0-rc.1", Some(PreReleaseIdentifier::Rc)).unwrap();
+    // The series is analyzed since 1.3.0, the notes list only what came since rc.1.
+    assert_eq!(plan.series_base.as_ref().unwrap().tag, "v1.3.0");
+    assert!(render_plan(&plan).contains("series base        v1.3.0 ("));
+    assert_eq!(subjects(&plan), ["🐛 Fix export on macOS"]);
+    assert_eq!(prepare_and_tag(&repository, &plan), "1.4.0-rc.2");
+
+    // Nothing release-worthy since rc.2 makes no rc.3.
+    repository.write("README.md", "documented\n");
+    repository.commit("📝 Document export");
+    let plan = plan_with_pre(&repository, "1.4.0-rc.2", Some(PreReleaseIdentifier::Rc)).unwrap();
+    assert_eq!(plan.next_version, None);
+
+    let plan = plan_with_pre(&repository, "1.4.0-rc.2", None).unwrap();
+    assert_eq!(
+        subjects(&plan),
+        [
+            "📝 Document export",
+            "🔖 Release v1.4.0-rc.2",
+            "🐛 Fix export on macOS",
+            "🔖 Release v1.4.0-rc.1",
+            "✨ Add export"
+        ]
+    );
+    assert!(render_plan(&plan).contains("Run `presswerk prepare` to commit 1.4.0."));
+    assert_eq!(prepare_and_tag(&repository, &plan), "1.4.0");
+
+    let changelog = repository.git(["show", "HEAD:CHANGELOG.md"]);
+    let section = |version: &str| {
+        changelog
+            .find(&format!("## [{version}] - 2026-11-05"))
+            .unwrap_or_else(|| panic!("no section for {version}:\n{changelog}"))
+    };
+    // The final section covers the whole series; the pre-release sections stay below it.
+    assert!(section("1.4.0") < section("1.4.0-rc.2"));
+    assert!(section("1.4.0-rc.2") < section("1.4.0-rc.1"));
+    assert!(section("1.4.0-rc.1") < changelog.find("## [1.3.0]").unwrap());
+    let final_notes = &changelog[section("1.4.0")..section("1.4.0-rc.2")];
+    for line in ["- Add export", "- Fix export on macOS", "- Document export"] {
+        assert!(
+            final_notes.contains(line),
+            "{line} missing in {final_notes}"
+        );
+    }
+    let rc2_notes = &changelog[section("1.4.0-rc.2")..section("1.4.0-rc.1")];
+    assert!(rc2_notes.contains("- Fix export on macOS"));
+    assert!(!rc2_notes.contains("- Add export"));
+    assert_eq!(
+        repository.git(["show", "HEAD:Cargo.toml"]),
+        "[package]\nname = \"example\"\nversion = \"1.4.0\""
+    );
+}
+
+#[test]
+fn a_breaking_change_during_a_series_raises_its_target() {
+    let repository = final_release_1_3_0();
+    repository.write("export", "implemented\n");
+    repository.commit("✨ Add export");
+    let plan = plan_with_pre(&repository, "1.3.0", Some(PreReleaseIdentifier::Rc)).unwrap();
+    assert_eq!(prepare_and_tag(&repository, &plan), "1.4.0-rc.1");
+
+    repository.write("api", "removed\n");
+    repository.commit("💥 Remove the old API");
+    let plan = plan_with_pre(&repository, "1.4.0-rc.1", Some(PreReleaseIdentifier::Rc)).unwrap();
+    assert_eq!(
+        plan.next_version,
+        Some(Version::parse("2.0.0-rc.1").unwrap())
+    );
+    let plan = plan_with_pre(&repository, "1.4.0-rc.1", None).unwrap();
+    assert_eq!(plan.next_version, Some(Version::new(2, 0, 0)));
+}
+
+#[test]
+fn switches_pre_release_identifiers_only_forward() {
+    let repository = final_release_1_3_0();
+    repository.write("export", "implemented\n");
+    repository.commit("✨ Add export");
+    let plan = plan_with_pre(&repository, "1.3.0", Some(PreReleaseIdentifier::Alpha)).unwrap();
+    assert_eq!(prepare_and_tag(&repository, &plan), "1.4.0-alpha.1");
+
+    // Moving on to beta needs no new commit.
+    let plan = plan_with_pre(
+        &repository,
+        "1.4.0-alpha.1",
+        Some(PreReleaseIdentifier::Beta),
+    )
+    .unwrap();
+    assert_eq!(prepare_and_tag(&repository, &plan), "1.4.0-beta.1");
+
+    repository.write("export", "fixed\n");
+    repository.commit("🐛 Fix export");
+    let error = plan_with_pre(
+        &repository,
+        "1.4.0-beta.1",
+        Some(PreReleaseIdentifier::Alpha),
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("--pre alpha would go back from 1.4.0-beta.1"),
+        "{error}"
+    );
+}
+
+#[test]
+fn starts_the_first_release_as_a_pre_release() {
+    let repository = GitRepo::new();
+    write_version(&repository, "0.0.0");
+    repository.commit("🎉 Begin project");
+    repository.write("feature", "implemented\n");
+    repository.commit("✨ Add a feature");
+    let plan = build_release_plan_with_pre(
+        repository.path(),
+        evaluated(&repository, "0.0.0"),
+        &GitCliffAnalyzer,
+        "2026-11-05",
+        Some(PreReleaseIdentifier::Rc),
+        |_, _, _| Ok(None),
+    )
+    .unwrap();
+    assert_eq!(prepare_and_tag(&repository, &plan), "0.1.0-rc.1");
+
+    repository.write("feature", "fixed\n");
+    repository.commit("🐛 Fix the feature");
+    // No final release below the series: it is analyzed from the root.
+    let plan = plan_with_pre(&repository, "0.1.0-rc.1", None).unwrap();
+    assert_eq!(plan.series_base, None);
+    assert_eq!(plan.next_version, Some(Version::new(0, 1, 0)));
+    assert_eq!(
+        subjects(&plan),
+        [
+            "🐛 Fix the feature",
+            "🔖 Release v0.1.0-rc.1",
+            "✨ Add a feature",
+            "🎉 Begin project"
+        ]
+    );
+}
+
+#[test]
+fn promotes_a_pre_release_that_prepare_did_not_make() {
+    let repository = final_release_1_3_0();
+    repository.write("export", "implemented\n");
+    repository.commit("✨ Add export");
+    write_version(&repository, "1.4.0-preview.1");
+    repository.commit("🔖 Release v1.4.0-preview.1");
+    repository.annotated_tag("v1.4.0-preview.1");
+
+    let plan = plan_with_pre(&repository, "1.4.0-preview.1", None).unwrap();
+    assert_eq!(plan.series_base.as_ref().unwrap().tag, "v1.3.0");
+    assert_eq!(prepare_and_tag(&repository, &plan), "1.4.0");
+}
+
+#[test]
+fn continues_only_the_pre_releases_that_pre_prepares() {
+    let repository = final_release_1_3_0();
+    repository.write("export", "implemented\n");
+    repository.commit("✨ Add export");
+    write_version(&repository, "1.4.0-preview.1");
+    repository.commit("🔖 Release v1.4.0-preview.1");
+    repository.annotated_tag("v1.4.0-preview.1");
+    repository.write("export", "fixed\n");
+    repository.commit("🐛 Fix export");
+
+    let error = plan_with_pre(
+        &repository,
+        "1.4.0-preview.1",
+        Some(PreReleaseIdentifier::Rc),
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("1.4.0-preview.1 is not a pre-release that `--pre` continues"),
+        "{error}"
     );
 }

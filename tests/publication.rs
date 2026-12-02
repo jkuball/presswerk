@@ -1142,6 +1142,76 @@ fn accepts_semver_prerelease_steps_and_final_successors() {
 }
 
 #[test]
+fn accepts_every_step_of_a_pre_release_series_and_refuses_going_back() {
+    let version = |text: &str| Version::parse(text).unwrap();
+    for (parent, candidate) in [
+        ("1.3.0", "1.4.0-rc.1"),
+        ("1.4.0-rc.1", "1.4.0-rc.2"),
+        ("1.4.0-rc.2", "2.0.0-rc.1"),
+        ("1.4.0-rc.2", "1.4.0"),
+        ("1.4.0-rc.2", "2.0.0"),
+        ("1.4.0-alpha.3", "1.4.0-beta.1"),
+        ("1.4.0-beta.2", "1.4.0-rc.1"),
+        // Hand-made candidates outside what `--pre` prepares stay valid SemVer successors.
+        ("1.3.0", "1.4.0-preview.1"),
+        ("1.4.0-preview.1", "1.4.0-rc.1"),
+        ("1.4.0-preview.1", "1.4.0"),
+    ] {
+        assert!(
+            is_valid_successor(&version(parent), &version(candidate)),
+            "{parent} -> {candidate}"
+        );
+    }
+    for (parent, candidate) in [
+        ("1.4.0-rc.1", "1.4.0-beta.1"),
+        ("1.4.0-beta.1", "1.4.0-alpha.2"),
+        ("1.4.0", "1.4.0-rc.3"),
+    ] {
+        assert!(
+            !is_valid_successor(&version(parent), &version(candidate)),
+            "{parent} -> {candidate}"
+        );
+    }
+}
+
+#[test]
+fn a_pre_release_must_reach_what_the_series_requires_from_its_final_base() {
+    let base = Version::new(1, 3, 0);
+    let parent = Version::parse("1.4.0-rc.2").unwrap();
+    let major = Analysis {
+        bump: Some(Bump::Major),
+        commits: Vec::new(),
+    };
+    let heading = ChangelogHeading::default();
+    let candidate = Version::parse("1.4.0-rc.3").unwrap();
+    let error = validate_new_release(
+        &candidate,
+        &parent,
+        Some(&base),
+        true,
+        &major,
+        "## [1.4.0-rc.3] - 2026-11-05\n\nBreaking.\n",
+        &heading,
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("analyzed minimum 2.0.0"),
+        "{error}"
+    );
+
+    validate_new_release(
+        &Version::parse("2.0.0-rc.1").unwrap(),
+        &parent,
+        Some(&base),
+        true,
+        &major,
+        "## [2.0.0-rc.1] - 2026-11-05\n\nBreaking.\n",
+        &heading,
+    )
+    .unwrap();
+}
+
+#[test]
 fn pushes_an_annotated_tag_without_force_and_reuses_it() {
     let repository = GitRepo::new();
     let commit = repository.commit_version("0.1.0", "🔖 Release v0.1.0");
@@ -2867,6 +2937,43 @@ fn finds_the_pending_release_below_several_commits() {
     assert_eq!(below.commit.to_string(), pending);
     assert_eq!(below.version, Version::new(0, 2, 0));
     assert!(below.pending);
+}
+
+#[test]
+fn finds_a_pending_pre_release_above_the_previous_one() {
+    let repository = GitRepo::new();
+    repository.commit_version("1.3.0", "🔖 Release v1.3.0");
+    repository.annotated_tag("v1.3.0");
+    repository.commit_version("1.4.0-rc.1", "🔖 Release v1.4.0-rc.1");
+    repository.annotated_tag("v1.4.0-rc.1");
+    repository.write("fix", "fixed\n");
+    repository.commit("🐛 Fix a bug");
+    let pending = repository.commit_version("1.4.0-rc.2", "🔖 Release v1.4.0-rc.2");
+    repository.write("feature", "implemented\n");
+    let candidate = repository.commit("✨ Add a feature");
+    let missing = fake_tag(RemoteState::Missing);
+
+    let Some(UntaggedRelease::Pending(found)) =
+        find_pending(&repository, &candidate, "1.4.0-rc.2", &missing).unwrap()
+    else {
+        panic!("the pre-release commit is pending");
+    };
+    assert_eq!(found.commit.to_string(), pending);
+    assert_eq!(found.tag, "v1.4.0-rc.2");
+
+    // A published pre-release is the previous release like any other.
+    repository.git([
+        "tag",
+        "--annotate",
+        "--message",
+        "v1.4.0-rc.2",
+        "v1.4.0-rc.2",
+        &pending,
+    ]);
+    assert_eq!(
+        find_pending(&repository, &candidate, "1.4.0-rc.2", &missing).unwrap(),
+        None
+    );
 }
 
 #[test]

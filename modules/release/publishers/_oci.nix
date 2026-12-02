@@ -44,9 +44,10 @@ in
   # Renders a tag template like the CLI does, with a version whose parts differ.
   renderTag = publisherLib.renderTemplate;
 
-  # Rendered with a stand-in version, a tag must be a valid OCI tag.
+  # Rendered with a stand-in version and variables, a tag must be a valid OCI tag. The CLI checks
+  # it again with the values of `publish --impure --var`.
   tag = types.addCheck types.nonEmptyStr
     (
-      template: builtins.match "[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}" (builtins.replaceStrings [ "{version}" "{major}" "{minor}" "{patch}" ] [ "0.0.0" "0" "0" "0" ] template) != null
-    ) // { description = "OCI tag, optionally containing {version}, {major}, {minor}, or {patch}"; };
+      template: builtins.match "[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}" (publisherLib.fillVariables "0" (builtins.replaceStrings [ "{version}" "{major}" "{minor}" "{patch}" ] [ "0.0.0" "0" "0" "0" ] template)) != null
+    ) // { description = "OCI tag, optionally containing {version}, {major}, {minor}, {patch}, or {var.<key>}"; };
 }

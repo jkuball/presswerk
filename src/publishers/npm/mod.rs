@@ -13,7 +13,8 @@ use crate::publication::{
 use crate::publishers::shared::alias::{self, Position};
 use crate::publishers::shared::secrets::{Credential, Secrets};
 use crate::publishers::{
-    Completeness, Context, Description, Labels, Publisher, PublisherType, shared,
+    Completeness, Context, Description, EmbeddedVersion, Labels, Publisher, PublisherType,
+    ReplacedArtifact, shared, stored_file,
 };
 use flate2::read::GzDecoder;
 use regex::Regex;
@@ -63,8 +64,10 @@ pub struct NpmDeclaration {
     /// The registry's base URL, such as `https://registry.npmjs.org`.
     pub registry: String,
     pub access: Access,
-    /// The dist-tag sent with the upload; never moved afterwards.
-    pub tag: String,
+    /// The dist-tag sent with the upload of every version; never moved afterwards. Without it,
+    /// final versions are uploaded with `latest` and pre-releases with their first identifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
     /// Dist-tag templates that move to a higher final version, such as `latest`.
     #[serde(default)]
     pub aliases: Vec<String>,
@@ -191,15 +194,17 @@ impl NpmDeclaration {
             ));
         }
         registry_url(&self.registry)?;
-        if looks_like_version(&self.tag) {
-            return Err(version_like_error("tag", &self.tag));
+        if let Some(tag) = &self.tag
+            && looks_like_version(tag)
+        {
+            return Err(version_like_error("tag", tag));
         }
         if let Some(alias) = alias::single_version_template(&self.aliases) {
             return Err(format!(
                 "npm alias {alias:?} must not contain {{version}}, which names a single version; the release's own dist-tag is tag"
             ));
         }
-        render_aliases(&self.tag, &self.aliases, &Version::new(1, 2, 3))?;
+        render_aliases(self.final_tag(), &self.aliases, &Version::new(1, 2, 3))?;
         self.authentication_shape()
     }
 
@@ -764,7 +769,8 @@ impl Npm {
             &declaration.registry,
             Some(declaration.authentication(&ctx.session.secrets)?),
         )?;
-        let runner = NpmPublisher::new(Box::new(client), declaration.clone());
+        let runner = NpmPublisher::new(Box::new(client), declaration.clone())
+            .with_impure(ctx.session.impure);
         Ok(self.runner.get_or_init(|| runner))
     }
 }
@@ -779,6 +785,32 @@ impl PublisherType for Npm {
             declaration,
             runner: OnceLock::new(),
         })
+    }
+
+    /// Replaces the package tarball; its version is the one in `package/package.json`.
+    fn replace_artifacts(
+        declaration: &mut Value,
+        files: &[PathBuf],
+        stored: &Path,
+    ) -> Result<Vec<ReplacedArtifact>, String> {
+        let [file] = files else {
+            return Err(format!(
+                "an npm publisher takes exactly one package tarball, given {}",
+                files.len()
+            ));
+        };
+        if file.extension().is_none_or(|extension| extension != "tgz") {
+            return Err(format!(
+                "{} is no npm package tarball (.tgz)",
+                file.display()
+            ));
+        }
+        let package = LocalPackage::read(file).map_err(|error| error.to_string())?;
+        declaration["package"] = Value::String(stored_file(stored, file)?);
+        Ok(vec![ReplacedArtifact {
+            path: file.clone(),
+            version: EmbeddedVersion::SemVer(package.version().to_owned()),
+        }])
     }
 }
 
@@ -836,12 +868,67 @@ impl Publisher for Npm {
     fn labels(&self) -> Labels {
         LABELS
     }
+
+    fn check_impure(&self) -> Result<(), String> {
+        match alias::partial_version_template(&self.declaration.aliases) {
+            Some(alias) => Err(format!(
+                "npm alias {alias:?} follows part of the version, which `publish --impure` must not move; override the aliases of this profile, such as with lib.mkForce"
+            )),
+            None => Ok(()),
+        }
+    }
+}
+
+impl NpmDeclaration {
+    /// The dist-tag that final versions are uploaded with: `tag`, or `latest` without it.
+    #[must_use]
+    pub fn final_tag(&self) -> &str {
+        self.tag.as_deref().unwrap_or("latest")
+    }
+}
+
+/// The dist-tag that `version` is uploaded with. A declared `tag` is used for every version, but
+/// a pre-release never takes `latest`. Without `tag`, a final version takes `latest` and a
+/// pre-release its first pre-release identifier, such as `rc` for `1.4.0-rc.1`; an identifier
+/// that npm would refuse, or that is `latest` or one of the aliases, fails.
+pub fn upload_tag(declaration: &NpmDeclaration, version: &Version) -> Result<String, String> {
+    if version.pre.is_empty() {
+        return Ok(declaration.final_tag().to_owned());
+    }
+    if let Some(tag) = &declaration.tag {
+        if tag == "latest" {
+            return Err(format!(
+                "npm cannot upload pre-release {version} with its tag \"latest\"; latest only follows final versions, so leave tag unset or declare another one"
+            ));
+        }
+        return Ok(tag.clone());
+    }
+    let identifier = version.pre.as_str().split('.').next().unwrap_or_default();
+    if identifier == "latest" {
+        return Err(format!(
+            "npm cannot upload pre-release {version} with the dist-tag \"latest\", its first pre-release identifier; latest only follows final versions"
+        ));
+    }
+    if looks_like_version(identifier) {
+        return Err(format!(
+            "npm cannot upload pre-release {version}: {}",
+            version_like_error("dist-tag", identifier)
+        ));
+    }
+    let aliases = render_aliases(declaration.final_tag(), &declaration.aliases, version)?;
+    if aliases.iter().any(|alias| alias == identifier) {
+        return Err(format!(
+            "npm cannot upload pre-release {version} with the dist-tag {identifier:?}, its first pre-release identifier, because it is also an alias"
+        ));
+    }
+    Ok(identifier.to_owned())
 }
 
 /// What a release of `version` writes: the version, the dist-tag it is uploaded with, and the
 /// aliases.
 fn describe(declaration: &NpmDeclaration, version: &Version) -> Result<Description, String> {
-    let aliases = render_aliases(&declaration.tag, &declaration.aliases, version)?;
+    let aliases = render_aliases(declaration.final_tag(), &declaration.aliases, version)?;
+    let tag = upload_tag(declaration, version)?;
     Ok(Description {
         target: format!(
             "{}/{}",
@@ -853,7 +940,7 @@ fn describe(declaration: &NpmDeclaration, version: &Version) -> Result<Descripti
                 "version".to_owned(),
                 format!("{}@{version}", declaration.name),
             ),
-            ("tag".to_owned(), declaration.tag.clone()),
+            ("tag".to_owned(), tag),
         ]
         .into_iter()
         .chain(aliases.into_iter().map(|alias| ("alias".to_owned(), alias)))
@@ -908,6 +995,8 @@ pub struct NpmPublisher {
     verify_delays: Vec<Duration>,
     /// Read on first use.
     local: OnceLock<LocalPackage>,
+    /// Whether the run is `publish --impure`, whose pre-release moves the aliases forward.
+    impure: bool,
 }
 
 impl NpmPublisher {
@@ -918,7 +1007,15 @@ impl NpmPublisher {
             declaration,
             verify_delays: VERIFY_DELAYS.to_vec(),
             local: OnceLock::new(),
+            impure: false,
         }
+    }
+
+    /// Let a pre-release move the aliases forward, as `publish --impure` does.
+    #[must_use]
+    pub fn with_impure(mut self, impure: bool) -> Self {
+        self.impure = impure;
+        self
     }
 
     /// How long to wait, one delay after another, for the registry to show a published version.
@@ -1013,12 +1110,16 @@ impl NpmPublisher {
         dist_tags: &BTreeMap<String, String>,
         version: &Version,
     ) -> Result<Vec<(String, Position)>, PublicationError> {
-        let aliases = render_aliases(&self.declaration.tag, &self.declaration.aliases, version)
-            .map_err(PublicationError::new)?;
+        let aliases = render_aliases(
+            self.declaration.final_tag(),
+            &self.declaration.aliases,
+            version,
+        )
+        .map_err(PublicationError::new)?;
         Ok(aliases
             .into_iter()
             .map(|alias| {
-                let position = alias_position(dist_tags, &alias, version);
+                let position = alias_position(dist_tags, &alias, version, self.impure);
                 (alias, position)
             })
             .collect())
@@ -1067,8 +1168,8 @@ impl NpmPublisher {
             VersionState::Missing => {}
         }
         let declaration = &self.declaration;
-        let document =
-            local.publish_document(&declaration.registry, &declaration.tag, declaration.access);
+        let tag = upload_tag(declaration, &release.version).map_err(PublicationError::new)?;
+        let document = local.publish_document(&declaration.registry, &tag, declaration.access);
         if let Err(error) = self.registry.publish(&declaration.name, &document) {
             match self.inspect(release, local).map(|again| again.version) {
                 Ok(VersionState::Matching) => {}
@@ -1086,8 +1187,12 @@ impl NpmPublisher {
     fn move_aliases(&self, release: &Release) -> Vec<ArtifactStep> {
         let version = &release.version;
         let name = &self.declaration.name;
-        let aliases = render_aliases(&self.declaration.tag, &self.declaration.aliases, version)
-            .unwrap_or_default();
+        let aliases = render_aliases(
+            self.declaration.final_tag(),
+            &self.declaration.aliases,
+            version,
+        )
+        .unwrap_or_default();
         aliases
             .into_iter()
             .map(|alias| {
@@ -1098,7 +1203,7 @@ impl NpmPublisher {
                     ))
                 };
                 let position = match self.registry.dist_tags(name) {
-                    Ok(dist_tags) => alias_position(&dist_tags, &alias, version),
+                    Ok(dist_tags) => alias_position(&dist_tags, &alias, version, self.impure),
                     Err(error) => {
                         return ArtifactStep {
                             step: match error {
@@ -1129,11 +1234,12 @@ fn alias_position(
     dist_tags: &BTreeMap<String, String>,
     alias: &str,
     version: &Version,
+    impure: bool,
 ) -> Position {
     match dist_tags.get(alias) {
-        None => alias::position(None, version),
+        None => alias::position(None, version, impure),
         Some(current) => match Version::parse(current) {
-            Ok(current) => alias::position(Some(&current), version),
+            Ok(current) => alias::position(Some(&current), version, impure),
             Err(_) => Position::Kept(format!("points to {current:?}, no version")),
         },
     }

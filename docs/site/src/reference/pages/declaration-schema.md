@@ -42,7 +42,8 @@ Every field is required unless noted otherwise, and unknown fields are rejected.
   capture group, `cargoLock`, the name of the package
   whose entry in `Cargo.lock` is updated, or `badge` for a version badge
   that `prepare` generates and never reads, with the `colorScheme` it is made for: `"auto"`,
-  `"light"`, or `"dark"`.
+  `"light"`, or `"dark"`. A `toml`, `json`, `plain`, or `regex` entry may have a `spelling`,
+  `"semver"` or `"pep440"`; it is missing for `"semver"`, the default.
 - `analyzer`: the commit `convention`, `"gitmoji"` or `"conventional"`, and the settings of that
   one analyzer under the same name. `gitmoji.catalog` is keyed by shortcode, and each entry has an
   `emoji`, a `description`, and a `semver` level of `"major"`, `"minor"`, `"patch"`, or `null`.
@@ -67,18 +68,30 @@ Every field is required unless noted otherwise, and unknown fields are rejected.
   maps platforms such as `linux/amd64` to absolute store paths of image archives or executables
   that write an uncompressed one to stdout. Its `tags` and `aliases` are lists of templates that
   may use `{major}`, `{minor}`, and `{patch}`; every tag contains `{version}`, no alias does, and
-  `aliases` may be missing in older declarations. `compression` has either `gzip` or `zstd`, each
+  `aliases` may be missing in older declarations. `tags` is empty only in a declaration with
+  `impure`. `compression` has either `gzip` or `zstd`, each
   with its `level`; it may be missing in older declarations and then means gzip at level 6.
   `npm` may be missing in older declarations. An npm publisher has the `name` of its package, the
   absolute store path of its `package` tarball or of a directory with exactly one, its `registry`
-  URL, its `access`, `public` or `restricted`, the dist-tag `tag` sent with the upload, and
-  `aliases`, a list of templates without `{version}`. It has either a `token` credential, or a
+  URL, its `access`, `public` or `restricted`, the dist-tag `tag` sent with the upload of every
+  version, and `aliases`, a list of templates without `{version}`. `tag` is missing when it is not
+  declared; final versions are then uploaded with `latest` and pre-releases with their first
+  pre-release identifier. A declared `tag` is used for every version, except that the CLI refuses
+  to upload a pre-release with `latest`. It has either a `token` credential, or a
   `username` and a `password` credential.
   `cargo` may be missing in older declarations. A Cargo publisher has the `name` of its crate, the
   absolute store path of its `crate` archive, its sparse `index` URL, and a `token` credential.
   `python` may be missing in older declarations. A Python publisher has the project `name`, the
   absolute store path of its `distributions` directory, a `repositoryUrl` and an `indexUrl`, and a
   `username` and a `password` credential.
+  Claim keys and the fields that a publisher's reference names may contain a `{var.<key>}`
+  placeholder, which only `presswerk publish --impure --var <key>=<value>` fills, and a placeholder
+  in any other field fails it. `plan`, `prepare`, and `publish` without `--impure` refuse every
+  placeholder; `version describe` reads no publisher. A
+  publisher with `enable = false` in the release options is left out, together with the `after`
+  edges that name it.
+- `impure`: optional, and present only as `true`. The declaration is only for
+  `presswerk publish --impure`, and every other command refuses it.
 - `trustedPredecessor`: optional, and present only when declared. The previous release the CLI
   trusts without reading its declaration, with its `tag` and the full hexadecimal `commit` SHA
   that tag points to.

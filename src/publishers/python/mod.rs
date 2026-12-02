@@ -5,19 +5,21 @@ pub mod distribution;
 pub mod index;
 
 use crate::declaration::DeclarationError;
+use crate::pep440;
 use crate::publication::{
     ArtifactKind, ArtifactStep, ArtifactSteps, AssetStep, PublicationError, PublisherState, Release,
 };
 use crate::publishers::shared::secrets::Credential;
 use crate::publishers::{
-    Completeness, Context, Description, Labels, Publisher, PublisherType, shared,
+    Completeness, Context, Description, EmbeddedVersion, Labels, Publisher, PublisherType,
+    ReplacedArtifact, shared,
 };
 use distribution::{Distribution, Filename, normalize};
 use index::{HttpIndex, Index, IndexFile, Login};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use url::Url;
@@ -171,18 +173,44 @@ impl PublisherType for Python {
             runner: OnceLock::new(),
         })
     }
+
+    /// Replaces the distributions with wheels and sdists given one by one; the directory that
+    /// links them stands in for the declared one. Each version is `Version` of its core metadata.
+    fn replace_artifacts(
+        declaration: &mut Value,
+        files: &[PathBuf],
+        stored: &Path,
+    ) -> Result<Vec<ReplacedArtifact>, String> {
+        let mut replaced = Vec::with_capacity(files.len());
+        for file in files {
+            let distribution = Distribution::read(file).map_err(|error| error.to_string())?;
+            let version = distribution
+                .field("version")
+                .ok_or_else(|| format!("{} has no Version in its metadata", file.display()))?;
+            replaced.push(ReplacedArtifact {
+                path: file.clone(),
+                version: EmbeddedVersion::Pep440(version.to_owned()),
+            });
+        }
+        declaration["distributions"] = Value::String(stored.display().to_string());
+        Ok(replaced)
+    }
+}
+
+/// The PEP 440 spelling of a release version, such as `1.4.0rc1` for `1.4.0-rc.1`. A version
+/// without one cannot be published to a package index.
+fn spelled(version: &Version) -> Result<String, String> {
+    pep440::to_pep440(version)
+        .map_err(|error| format!("Python publishers cannot release this version: {error}"))
 }
 
 fn describe(project: &str, index_url: &str, version: &Version) -> Result<Description, String> {
-    // A pre-release's SemVer and PEP 440 spellings differ, such as `1.4.0-rc.1` and `1.4.0rc1`.
-    if !version.pre.is_empty() {
-        return Err(format!(
-            "Python publishers cannot release the pre-release version {version} yet"
-        ));
-    }
     Ok(Description {
         target: index_url.to_owned(),
-        items: vec![("release".into(), format!("{project}=={version}"))],
+        items: vec![(
+            "release".into(),
+            format!("{project}=={}", spelled(version)?),
+        )],
     })
 }
 
@@ -194,12 +222,15 @@ pub fn completeness_of(
     index_url: &str,
     release: &Release,
 ) -> Completeness {
-    let version = release.version.to_string();
+    let version = match spelled(&release.version) {
+        Ok(version) => version,
+        Err(error) => return Completeness::Unknown(error),
+    };
     match index.files(project) {
         Ok(files)
             if files
                 .iter()
-                .any(|file| is_release_file(file, project, &version)) =>
+                .any(|file| is_release_file(file, project, &release.version)) =>
         {
             Completeness::Complete
         }
@@ -211,9 +242,10 @@ pub fn completeness_of(
     }
 }
 
-fn is_release_file(file: &IndexFile, project: &str, version: &str) -> bool {
+fn is_release_file(file: &IndexFile, project: &str, version: &Version) -> bool {
     Filename::parse(&file.filename).is_some_and(|parsed| {
-        normalize(&parsed.name) == normalize(project) && parsed.version == version
+        normalize(&parsed.name) == normalize(project)
+            && pep440::same_version(&parsed.version, version)
     })
 }
 
@@ -327,8 +359,9 @@ impl<I: Index> PythonPublisher<I> {
     }
 
     /// Compares each file's project name and version with the release; nothing else is checked.
+    /// Versions are equal by PEP 440, so `1.4.0rc1` is the release `1.4.0-rc.1`.
     fn check_versions(&self, release: &Release) -> Result<(), PublicationError> {
-        let version = release.version.to_string();
+        let version = spelled(&release.version).map_err(PublicationError::new)?;
         let project = normalize(&self.project);
         for distribution in &self.distributions {
             let mismatch = |what: &str, found: &str, expected: &str| {
@@ -340,7 +373,7 @@ impl<I: Index> PythonPublisher<I> {
             if normalize(&distribution.parsed.name) != project {
                 return mismatch("the project name", &distribution.parsed.name, &self.project);
             }
-            if distribution.parsed.version != version {
+            if !pep440::same_version(&distribution.parsed.version, &release.version) {
                 return mismatch("the version", &distribution.parsed.version, &version);
             }
             match distribution.field("name") {
@@ -350,7 +383,7 @@ impl<I: Index> PythonPublisher<I> {
                 }
             }
             match distribution.field("version") {
-                Some(found) if found == version => {}
+                Some(found) if pep440::same_version(found, &release.version) => {}
                 found => return mismatch("the metadata version", found.unwrap_or(""), &version),
             }
         }
@@ -521,7 +554,9 @@ impl<I: Index> Publisher for PythonPublisher<I> {
             PublisherState::Published => Ok(steps),
             state => Err(PublicationError::new(format!(
                 "{}=={} on {} was not published: {state:?}",
-                self.project, release.version, self.index_url
+                self.project,
+                spelled(&release.version).map_err(PublicationError::new)?,
+                self.index_url
             ))),
         }
     }
@@ -903,7 +938,7 @@ mod tests {
     }
 
     #[test]
-    fn pre_releases_cannot_be_described() {
+    fn describes_the_pep440_spelling_and_refuses_other_pre_releases() {
         let describe = |version: &str| {
             describe(
                 "my-package",
@@ -911,17 +946,60 @@ mod tests {
                 &Version::parse(version).unwrap(),
             )
         };
+        for (version, spelled) in [("1.2.3", "1.2.3"), ("1.4.0-rc.1", "1.4.0rc1")] {
+            assert_eq!(
+                describe(version).unwrap(),
+                Description {
+                    target: "https://pypi.org/simple/".into(),
+                    items: vec![("release".into(), format!("my-package=={spelled}"))],
+                }
+            );
+        }
         assert_eq!(
-            describe("1.2.3").unwrap(),
-            Description {
-                target: "https://pypi.org/simple/".into(),
-                items: vec![("release".into(), "my-package==1.2.3".into())],
-            }
+            describe("1.4.0-dev.1").unwrap_err(),
+            "Python publishers cannot release this version: version 1.4.0-dev.1 has no PEP 440 \
+             spelling; only pre-releases of the forms alpha.N, beta.N, and rc.N have one"
         );
+    }
+
+    #[test]
+    fn publishes_a_pre_release_in_its_pep440_spelling() {
+        const RC_WHEEL: &str = "my_package-1.4.0rc1-py3-none-any.whl";
+        const RC_SDIST: &str = "my_package-1.4.0rc1.tar.gz";
+        let directory = tempfile::tempdir().unwrap();
+        let metadata = METADATA.replace("Version: 1.2.3", "Version: 1.4.0rc1");
+        wheel(directory.path(), RC_WHEEL, &metadata);
+        sdist(directory.path(), RC_SDIST, &metadata);
+        let publisher = publisher(
+            FakeIndex::default(),
+            distribution::read_directory(directory.path()).unwrap(),
+        );
+        let rc = release("1.4.0-rc.1");
+        let ctx = Context::detached();
+
+        assert_eq!(publisher.state(&rc, &ctx).unwrap(), PublisherState::Missing);
+        let steps = publisher.publish(&rc, &ctx).unwrap();
+        assert_eq!(steps.len(), 2);
         assert_eq!(
-            describe("1.4.0-rc.1").unwrap_err(),
-            "Python publishers cannot release the pre-release version 1.4.0-rc.1 yet"
+            publisher.completeness(&rc, &ctx).unwrap(),
+            Completeness::Complete
         );
+
+        let other = release("1.4.0-rc.2");
+        assert_eq!(
+            publisher.state(&other, &ctx).unwrap_err().to_string(),
+            format!("{RC_WHEEL} has the version \"1.4.0rc1\", expected \"1.4.0rc2\"")
+        );
+        assert!(matches!(
+            publisher.completeness(&other, &ctx).unwrap(),
+            Completeness::Incomplete { .. }
+        ));
+        assert!(matches!(
+            publisher
+                .completeness(&release("1.4.0-dev.1"), &ctx)
+                .unwrap(),
+            Completeness::Unknown(_)
+        ));
     }
 
     #[test]

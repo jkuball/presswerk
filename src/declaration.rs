@@ -38,7 +38,29 @@ pub struct ReleaseDeclaration {
     /// CLI checks it against Git.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trusted_predecessor: Option<DeclaredTrustedPredecessor>,
+    /// Whether the declaration is only for `publish --impure`. Every other command refuses it,
+    /// so it can never produce a release. Declarations without the option omit it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub impure: bool,
 }
+
+/// How a command reads a declaration: as one for a release, or for `publish --impure` with the
+/// values of its `{var.<key>}` placeholders.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Purity {
+    #[default]
+    Pure,
+    Impure {
+        variables: BTreeMap<String, String>,
+    },
+    /// Reads any declaration, an impure-only one too, for commands that never publish, such as
+    /// `version describe`. The publishers stay as declared, placeholders included, and are not
+    /// validated, since no value of a placeholder is known.
+    Inspect,
+}
+
+/// The placeholder prefix of a variable, as in `{var.pr}`.
+const VARIABLE_PREFIX: &str = "{var.";
 
 /// The `trustedPredecessor` option of the release module, as written into the declaration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,8 +71,16 @@ pub struct DeclaredTrustedPredecessor {
 }
 
 impl ReleaseDeclaration {
+    /// Reads a declaration for a release, which refuses an impure-only declaration and every
+    /// `{var.<key>}` placeholder.
     pub fn from_json(json: &str) -> Result<Self, DeclarationError> {
-        let value: Value = serde_json::from_str(json).map_err(DeclarationError::InvalidJson)?;
+        Self::from_json_with(json, &Purity::Pure)
+    }
+
+    /// Reads a declaration as `purity` says. Under [`Purity::Impure`], every placeholder in the
+    /// publishers is replaced by its value before any publisher validates its options.
+    pub fn from_json_with(json: &str, purity: &Purity) -> Result<Self, DeclarationError> {
+        let mut value: Value = serde_json::from_str(json).map_err(DeclarationError::InvalidJson)?;
         let schema_version = value
             .as_object()
             .and_then(|object| object.get("schemaVersion"))
@@ -62,18 +92,39 @@ impl ReleaseDeclaration {
             return Err(DeclarationError::UnsupportedSchemaVersion(schema_version));
         }
 
-        let declaration: Self = serde_json::from_value(value).map_err(|error| {
+        let impure_only = value.get("impure") == Some(&Value::Bool(true));
+        if impure_only && *purity == Purity::Pure {
+            return Err(DeclarationError::ImpureOnly);
+        }
+        if *purity != Purity::Inspect
+            && let Some(publishers) = value.get_mut("publishers")
+        {
+            substitute_variables(publishers, purity)?;
+        }
+
+        let mut declaration: Self = serde_json::from_value(value).map_err(|error| {
             if schema_version == UNSTABLE_SCHEMA_VERSION {
                 DeclarationError::IncompatibleUnstableSchema(error)
             } else {
                 DeclarationError::InvalidDeclaration(error)
             }
         })?;
-        declaration.validate()?;
+        declaration.publishers.set_impure_only(declaration.impure);
+        if *purity == Purity::Inspect {
+            declaration.validate_release()?;
+        } else {
+            declaration.validate()?;
+        }
         Ok(declaration)
     }
 
     pub fn validate(&self) -> Result<(), DeclarationError> {
+        self.validate_release()?;
+        self.publishers.nodes().map(|_| ())
+    }
+
+    /// Validates everything but the publishers.
+    fn validate_release(&self) -> Result<(), DeclarationError> {
         if i64::from(self.schema_version) != SCHEMA_VERSION {
             return Err(DeclarationError::UnsupportedSchemaVersion(i64::from(
                 self.schema_version,
@@ -110,8 +161,7 @@ impl ReleaseDeclaration {
                 }]
             }),
         )?;
-
-        self.publishers.nodes().map(|_| ())
+        Ok(())
     }
 }
 
@@ -170,6 +220,8 @@ impl VersionFile {
 pub struct TomlVersionFile {
     pub path: String,
     pub toml: String,
+    #[serde(default, skip_serializing_if = "Spelling::is_semver")]
+    pub spelling: Spelling,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,6 +229,8 @@ pub struct TomlVersionFile {
 pub struct JsonVersionFile {
     pub path: String,
     pub json: String,
+    #[serde(default, skip_serializing_if = "Spelling::is_semver")]
+    pub spelling: Spelling,
 }
 
 /// The segments of a TOML dotted key, which also selects JSON keys. The flake parses keys as TOML,
@@ -193,6 +247,25 @@ pub fn key_segments(key: &str) -> Result<Vec<String>, String> {
 pub struct PlainVersionFile {
     pub path: String,
     pub plain: PlainOptions,
+    #[serde(default, skip_serializing_if = "Spelling::is_semver")]
+    pub spelling: Spelling,
+}
+
+/// How a version file spells the version.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Spelling {
+    /// The SemVer version as it is, such as `1.2.3-rc.1`.
+    #[default]
+    Semver,
+    /// The PEP 440 spelling of [`crate::pep440::to_pep440`], such as `1.2.3rc1`.
+    Pep440,
+}
+
+impl Spelling {
+    pub fn is_semver(&self) -> bool {
+        *self == Self::Semver
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -205,6 +278,8 @@ pub struct PlainOptions {}
 pub struct RegexVersionFile {
     pub path: String,
     pub regex: String,
+    #[serde(default, skip_serializing_if = "Spelling::is_semver")]
+    pub spelling: Spelling,
 }
 
 impl RegexVersionFile {
@@ -486,6 +561,8 @@ pub enum DeclarationError {
     IncompatibleUnstableSchema(serde_json::Error),
     InvalidDeclaration(serde_json::Error),
     Invalid(String),
+    /// The declaration sets `impure = true`, so only `publish --impure` may read it.
+    ImpureOnly,
 }
 
 impl fmt::Display for DeclarationError {
@@ -506,6 +583,9 @@ impl fmt::Display for DeclarationError {
             ),
             Self::InvalidDeclaration(error) => write!(formatter, "invalid declaration: {error}"),
             Self::Invalid(message) => formatter.write_str(message),
+            Self::ImpureOnly => formatter.write_str(
+                "the declaration sets impure = true, so it can never produce a release; only `presswerk publish --impure` may use it",
+            ),
         }
     }
 }
@@ -518,6 +598,141 @@ impl Error for DeclarationError {
             | Self::InvalidDeclaration(error) => Some(error),
             _ => None,
         }
+    }
+}
+
+/// Replaces every `{var.<key>}` placeholder in the strings of `publishers` by its value. A
+/// placeholder without a value fails, and so does a value that no placeholder uses. Without
+/// `--impure`, there are no values, so every placeholder fails.
+fn substitute_variables(publishers: &mut Value, purity: &Purity) -> Result<(), DeclarationError> {
+    let empty = BTreeMap::new();
+    let variables = match purity {
+        Purity::Pure => &empty,
+        Purity::Impure { variables } => variables,
+        Purity::Inspect => return Ok(()),
+    };
+    let mut used = HashSet::new();
+    substitute_in(publishers, &mut Vec::new(), variables, purity, &mut used)?;
+    if let Some(unused) = variables.keys().find(|key| !used.contains(key.as_str())) {
+        return Err(DeclarationError::Invalid(format!(
+            "--var {unused} has no {{var.{unused}}} placeholder in the publishers of the declaration"
+        )));
+    }
+    Ok(())
+}
+
+/// One step from `publishers` to a value: an object key or an array position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Step {
+    Key(String),
+    Index(usize),
+}
+
+/// The path of a value for diagnostics, such as `publishers.npm."docs.site".tag`.
+fn display_path(steps: &[Step]) -> String {
+    let mut path = "publishers".to_owned();
+    for step in steps {
+        match step {
+            Step::Key(key)
+                if !key.is_empty()
+                    && key.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
+                    }) =>
+            {
+                path.push('.');
+                path.push_str(key);
+            }
+            Step::Key(key) => path.push_str(&format!(".{key:?}")),
+            Step::Index(index) => path.push_str(&format!("[{index}]")),
+        }
+    }
+    path
+}
+
+fn substitute_in<'a>(
+    value: &mut Value,
+    steps: &mut Vec<Step>,
+    variables: &'a BTreeMap<String, String>,
+    purity: &Purity,
+    used: &mut HashSet<&'a str>,
+) -> Result<(), DeclarationError> {
+    match value {
+        Value::String(text) => {
+            if !text.contains(VARIABLE_PREFIX) {
+                return Ok(());
+            }
+            let path = display_path(steps);
+            if !takes_variables(steps) {
+                return Err(DeclarationError::Invalid(format!(
+                    "{path} uses a {{var.<key>}} placeholder, which only OCI image tags and aliases, npm tag and aliases, and claims take"
+                )));
+            }
+            let mut rendered = String::with_capacity(text.len());
+            let mut rest = text.as_str();
+            while let Some(start) = rest.find(VARIABLE_PREFIX) {
+                rendered.push_str(&rest[..start]);
+                let after = &rest[start + VARIABLE_PREFIX.len()..];
+                let Some(end) = after.find('}') else {
+                    return Err(DeclarationError::Invalid(format!(
+                        "{path} has an unclosed {VARIABLE_PREFIX} placeholder in {text:?}"
+                    )));
+                };
+                let key = &after[..end];
+                let Some((key, value)) = variables.get_key_value(key) else {
+                    return Err(DeclarationError::Invalid(match purity {
+                        Purity::Pure | Purity::Inspect => format!(
+                            "{path} uses the placeholder {{var.{key}}}, which only `presswerk publish --impure --var {key}=<value>` fills"
+                        ),
+                        Purity::Impure { .. } => format!(
+                            "{path} uses the placeholder {{var.{key}}}, but no --var {key}=<value> is given"
+                        ),
+                    }));
+                };
+                used.insert(key.as_str());
+                rendered.push_str(value);
+                rest = &after[end + 1..];
+            }
+            rendered.push_str(rest);
+            *text = rendered;
+        }
+        Value::Array(items) => {
+            for (index, item) in items.iter_mut().enumerate() {
+                steps.push(Step::Index(index));
+                substitute_in(item, steps, variables, purity, used)?;
+                steps.pop();
+            }
+        }
+        Value::Object(object) => {
+            for (key, item) in object.iter_mut() {
+                steps.push(Step::Key(key.clone()));
+                substitute_in(item, steps, variables, purity, used)?;
+                steps.pop();
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+    Ok(())
+}
+
+/// Whether the publisher field at `steps` below `publishers`, such as the first alias of
+/// `oci-image.app`, may hold a `{var.<key>}` placeholder: only names that move with a build, never
+/// a registry, a credential, or a path. Publisher names may contain any character.
+fn takes_variables(steps: &[Step]) -> bool {
+    let [Step::Key(kind), Step::Key(_name), rest @ ..] = steps else {
+        return false;
+    };
+    let field = |name: &str| matches!(rest.first(), Some(Step::Key(key)) if key == name);
+    match &rest[1.min(rest.len())..] {
+        // A list entry, such as `aliases[0]`.
+        [Step::Index(_)] => {
+            ((kind == "oci-image" || kind == "oci") && (field("tags") || field("aliases")))
+                || (kind == "npm" && field("aliases"))
+        }
+        // The key of a claim, such as `claims[0].key`.
+        [Step::Index(_), Step::Key(key)] => field("claims") && key == "key",
+        // A plain field, such as npm's `tag`.
+        [] => kind == "npm" && field("tag"),
+        _ => false,
     }
 }
 
@@ -667,6 +882,217 @@ mod tests {
             panic!("expected the Gitmoji analyzer");
         };
         assert_eq!(gitmoji.catalog["sparkles"].semver, Some(Bump::Minor));
+    }
+
+    /// A declaration whose only publisher is an OCI image with `image` patched in.
+    fn with_image(image: Value, impure: bool) -> String {
+        declaration(|value| {
+            let mut instance = json!({
+                "repository": "ghcr.io/owner/project",
+                "platforms": {
+                    "linux/amd64": "/nix/store/00000000000000000000000000000000-image.tar.gz"
+                },
+                "tags": ["{version}"],
+                "aliases": [],
+                "username": { "env": "REGISTRY_USERNAME" },
+                "password": { "env": "REGISTRY_TOKEN" }
+            });
+            for (key, option) in image.as_object().unwrap() {
+                instance[key] = option.clone();
+            }
+            value["publishers"] = json!({ "oci-image": { "image": claimed(instance) } });
+            if impure {
+                value["impure"] = json!(true);
+            }
+        })
+    }
+
+    fn impure(variables: &[(&str, &str)]) -> Purity {
+        Purity::Impure {
+            variables: variables
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn only_impure_publication_reads_an_impure_declaration() {
+        let json = with_image(json!({ "aliases": ["latest"] }), true);
+        let error = ReleaseDeclaration::from_json(&json).unwrap_err();
+        assert!(matches!(error, DeclarationError::ImpureOnly), "{error}");
+        let impure_only = ReleaseDeclaration::from_json_with(&json, &impure(&[])).unwrap();
+        assert!(impure_only.impure);
+        // A pure declaration does not mention the flag.
+        let pure = ReleaseDeclaration::from_json(&declaration(|_| {})).unwrap();
+        assert!(!pure.impure);
+        assert!(
+            !serde_json::to_value(&pure)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .contains_key("impure")
+        );
+    }
+
+    #[test]
+    fn only_names_that_move_with_a_build_take_variables() {
+        use Step::{Index, Key};
+        let key = |text: &str| Key(text.to_owned());
+        // Publisher names may contain dots.
+        for name in ["app", "docs.site"] {
+            for steps in [
+                vec![key("oci-image"), key(name), key("tags"), Index(0)],
+                vec![key("oci-image"), key(name), key("aliases"), Index(1)],
+                vec![key("npm"), key(name), key("tag")],
+                vec![key("npm"), key(name), key("aliases"), Index(0)],
+                vec![key("cargo"), key(name), key("claims"), Index(0), key("key")],
+            ] {
+                assert!(takes_variables(&steps), "{steps:?}");
+            }
+            for steps in [
+                vec![key("oci-image"), key(name), key("repository")],
+                vec![
+                    key("oci-image"),
+                    key(name),
+                    key("platforms"),
+                    key("linux/amd64"),
+                ],
+                vec![key("oci-image"), key(name), key("password"), key("env")],
+                vec![key("npm"), key(name), key("registry")],
+                vec![key("npm"), key(name), key("package")],
+                vec![key("npm"), key(name), key("tag"), Index(0)],
+                vec![
+                    key("cargo"),
+                    key(name),
+                    key("claims"),
+                    Index(0),
+                    key("destination"),
+                ],
+                vec![key("github-release"), key(name), key("body")],
+                vec![key("oci-image"), key(name), key("tags")],
+            ] {
+                assert!(!takes_variables(&steps), "{steps:?}");
+            }
+        }
+        // A dotted instance takes placeholders end to end.
+        let mut dotted: Value =
+            serde_json::from_str(&with_image(json!({ "aliases": ["pr{var.pr}"] }), false)).unwrap();
+        let image = dotted["publishers"]["oci-image"]["image"].take();
+        dotted["publishers"]["oci-image"] = json!({ "docs.site": image });
+        let declaration =
+            ReleaseDeclaration::from_json_with(&dotted.to_string(), &impure(&[("pr", "7")]))
+                .unwrap();
+        assert_eq!(
+            declaration
+                .publishers
+                .get("oci-image", "docs.site")
+                .unwrap()["aliases"],
+            json!(["pr7"])
+        );
+        assert_eq!(
+            display_path(&[key("npm"), key("docs.site"), key("tag")]),
+            "publishers.npm.\"docs.site\".tag"
+        );
+        let json = with_image(json!({ "repository": "ghcr.io/owner/{var.pr}" }), false);
+        let error = ReleaseDeclaration::from_json_with(&json, &impure(&[("pr", "1")]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("uses a {var.<key>} placeholder, which only OCI image tags"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn inspection_reads_every_declaration_without_values() {
+        // Two aliases that differ only by their values, and an npm dist-tag that is one.
+        let json = declaration(|value| {
+            value["impure"] = json!(true);
+            value["publishers"] = json!({
+                "oci-image": { "image": claimed(json!({
+                    "repository": "ghcr.io/owner/project",
+                    "platforms": {
+                        "linux/amd64": "/nix/store/00000000000000000000000000000000-image.tar.gz"
+                    },
+                    "tags": [],
+                    "aliases": ["pr{var.a}", "pr{var.b}"],
+                    "username": { "env": "REGISTRY_USERNAME" },
+                    "password": { "env": "REGISTRY_TOKEN" }
+                })) },
+                "npm": { "lib": {
+                    "name": "@owner/lib",
+                    "package": "/nix/store/00000000000000000000000000000000-lib.tgz",
+                    "registry": "https://registry.npmjs.org/",
+                    "access": "public",
+                    "tag": "{var.channel}",
+                    "aliases": [],
+                    "token": { "env": "NPM_TOKEN" }
+                } }
+            });
+        });
+        let declaration = ReleaseDeclaration::from_json_with(&json, &Purity::Inspect).unwrap();
+        assert!(declaration.impure);
+        // The publishers stay as declared.
+        let image = declaration.publishers.get("oci-image", "image").unwrap();
+        assert_eq!(image["aliases"], json!(["pr{var.a}", "pr{var.b}"]));
+        // The same declaration publishes with values.
+        let variables = [("a", "1"), ("b", "2"), ("channel", "preview")];
+        ReleaseDeclaration::from_json_with(&json, &impure(&variables)).unwrap();
+    }
+
+    #[test]
+    fn only_an_impure_declaration_moves_nothing_but_aliases() {
+        let image = json!({ "tags": [], "aliases": ["latest"] });
+        ReleaseDeclaration::from_json_with(&with_image(image.clone(), true), &impure(&[])).unwrap();
+        let error = ReleaseDeclaration::from_json_with(&with_image(image, false), &impure(&[]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("only a declaration with impure = true"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn variables_fill_every_placeholder_of_the_publishers() {
+        let json = with_image(json!({ "aliases": ["pr{var.pr}"] }), false);
+        let declaration =
+            ReleaseDeclaration::from_json_with(&json, &impure(&[("pr", "123")])).unwrap();
+        let image = declaration.publishers.get("oci-image", "image").unwrap();
+        assert_eq!(image["aliases"], json!(["pr123"]));
+        // Claims name the same objects.
+        assert_eq!(image["claims"][1]["key"], json!("pr123"));
+
+        let error = ReleaseDeclaration::from_json(&json)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(
+                "{var.pr}, which only `presswerk publish --impure --var pr=<value>` fills"
+            ),
+            "{error}"
+        );
+        let error = ReleaseDeclaration::from_json_with(&json, &impure(&[]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.ends_with("publishers.oci-image.image.aliases[0] uses the placeholder {var.pr}, but no --var pr=<value> is given"),
+            "{error}"
+        );
+        let error =
+            ReleaseDeclaration::from_json_with(&json, &impure(&[("pr", "1"), ("branch", "x")]))
+                .unwrap_err()
+                .to_string();
+        assert!(
+            error.starts_with("--var branch has no {var.branch} placeholder"),
+            "{error}"
+        );
+        // The value must make a valid tag.
+        let error = ReleaseDeclaration::from_json_with(&json, &impure(&[("pr", "1/2")]))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("must render to letters, digits"), "{error}");
     }
 
     #[test]
@@ -871,6 +1297,43 @@ mod tests {
                 .to_string()
                 .contains("TOML key selector \"\" is not a TOML dotted key")
         );
+    }
+
+    #[test]
+    fn decodes_the_spelling_of_version_files() {
+        let decoded = ReleaseDeclaration::from_json(&declaration(|_| {})).unwrap();
+        assert!(matches!(
+            &decoded.version_files[0],
+            VersionFile::Toml(TomlVersionFile {
+                spelling: Spelling::Semver,
+                ..
+            })
+        ));
+        assert!(
+            serde_json::to_value(&decoded.version_files[0])
+                .unwrap()
+                .get("spelling")
+                .is_none()
+        );
+
+        let pep440 = declaration(|value| {
+            value["versionFiles"][0] = json!({
+                "path": "pyproject.toml",
+                "toml": "project.version",
+                "spelling": "pep440",
+            });
+        });
+        let decoded = ReleaseDeclaration::from_json(&pep440).unwrap();
+        assert!(matches!(
+            &decoded.version_files[0],
+            VersionFile::Toml(TomlVersionFile {
+                spelling: Spelling::Pep440,
+                ..
+            })
+        ));
+
+        let unknown = declaration(|value| value["versionFiles"][0]["spelling"] = json!("calver"));
+        assert!(ReleaseDeclaration::from_json(&unknown).is_err());
     }
 
     #[test]

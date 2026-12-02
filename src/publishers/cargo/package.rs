@@ -71,6 +71,34 @@ pub fn archive_path(path: &Path) -> Result<PathBuf, PublicationError> {
     }
 }
 
+/// The `package.version` of the archive's top-level `Cargo.toml`, as written, for
+/// `publish --impure --artifact`; nothing else of the archive is read.
+pub fn embedded_version(path: &Path) -> Result<String, PublicationError> {
+    let bytes = fs::read(path).map_err(|error| crate_error(path, "read", error))?;
+    let (_, manifest) =
+        read_entry(&bytes, path, |_, name| name == "Cargo.toml")?.ok_or_else(|| {
+            PublicationError::new(format!(
+                "crate archive {} has no top-level Cargo.toml",
+                path.display()
+            ))
+        })?;
+    let manifest = std::str::from_utf8(&manifest)
+        .map_err(|error| crate_error(path, "read Cargo.toml in", error))?
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|error| crate_error(path, "parse Cargo.toml in", error))?;
+    manifest
+        .get("package")
+        .and_then(|package| package.get("version"))
+        .and_then(|version| version.as_str())
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            PublicationError::new(format!(
+                "Cargo.toml in {} has no package.version",
+                path.display()
+            ))
+        })
+}
+
 impl LocalCrate {
     /// Reads the archive at `origin` for `release_version` and the registry with sparse index
     /// `index` (without the `sparse+` prefix).

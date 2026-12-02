@@ -24,6 +24,59 @@
           segments = parse 0;
         in
         if lib.hasInfix "\n" key || lib.hasInfix "\r" key || parse 1 != segments then invalid else segments;
+      spellingOption = mkOption {
+        type = types.enum [ "semver" "pep440" ];
+        default = "semver";
+        description = "How the file spells the version: `semver` writes it as it is, such as `1.2.3-rc.1`; `pep440` writes the PEP 440 spelling for Python packaging, such as `1.2.3rc1`. PEP 440 spells only releases and the pre-releases `alpha.N`, `beta.N`, and `rc.N`; prepare fails for any other version.";
+      };
+      # The SemVer version that a version file spelled in PEP 440 carries, as the CLI reads it: the
+      # normalized spelling of a release or of an `a`, `b`, or `rc` pre-release.
+      pep440ToSemver = file: spelled:
+        let
+          number = "(0|[1-9][0-9]*)";
+          parts = builtins.match "${number}\\.${number}\\.${number}((a|b|rc)${number})?" spelled;
+          release = lib.concatStringsSep "." (lib.sublist 0 3 parts);
+          identifier = { a = "alpha"; b = "beta"; rc = "rc"; }.${builtins.elemAt parts 4};
+        in
+        if !(builtins.isString spelled) || parts == null then
+          throw "${file} contains ${builtins.toJSON spelled}, which is not the normalized PEP 440 spelling of a release or of an a, b, or rc pre-release"
+        else if builtins.elemAt parts 3 == null then release
+        else "${release}-${identifier}.${builtins.elemAt parts 5}";
+      readSource = path: builtins.readFile (config.sourceRoot + "/${path}");
+      # The version files that the flake reads, with the version as each file spells it.
+      readVersionFiles =
+        let
+          keyed = kind: parse: lib.mapAttrsToList
+            (name: file: {
+              file = "versionFiles.${kind}.${name} (${file.path})";
+              inherit (file) spelling;
+              value = lib.getAttrFromPath (keySegments "versionFiles.${kind}.${name}.key" file.key) (parse (readSource file.path));
+            })
+            config.versionFiles.${kind};
+        in
+        lib.mapAttrsToList
+          (name: cargo: {
+            file = "versionFiles.cargo.${name} (${cargo.cargoToml})";
+            spelling = "semver";
+            value = (builtins.fromTOML (readSource cargo.cargoToml)).package.version;
+          })
+          config.versionFiles.cargo
+        ++ lib.mapAttrsToList
+          (name: workspace: {
+            file = "versionFiles.cargoWorkspace.${name} (${workspace.cargoToml})";
+            spelling = "semver";
+            value = (builtins.fromTOML (readSource workspace.cargoToml)).workspace.package.version;
+          })
+          config.versionFiles.cargoWorkspace
+        ++ keyed "toml" builtins.fromTOML
+        ++ keyed "json" builtins.fromJSON
+        ++ lib.mapAttrsToList
+          (name: plain: {
+            file = "versionFiles.plain.${name} (${plain.path})";
+            inherit (plain) spelling;
+            value = lib.removeSuffix "\r" (lib.removeSuffix "\n" (readSource plain.path));
+          })
+          config.versionFiles.plain;
       # Every commit analyzer lives under `analyzer` and has an `enable` option; a release enables
       # exactly one of them. A disabled analyzer's settings are ignored.
       analyzerNames = [ "gitmoji" "conventional" ];
@@ -34,27 +87,35 @@
         (builtins.attrNames (lib.filterAttrs (_type: entry: entry != null) config.analyzer.conventional.catalog));
       catalogEmojis = map (entry: normalizedEmoji entry.emoji) catalogEntries;
       catalogShortcodes = map (entry: entry.shortcode) catalogEntries;
-      canonicalPublishers = builtins.removeAttrs config.publishers config.publisherAliases;
-      publisherAddresses = lib.concatLists (lib.mapAttrsToList
-        (type: publishers: map (name: "${type}.${name}") (builtins.attrNames publishers))
-        canonicalPublishers);
+      # A disabled publisher is left out of the declaration, as if it were not declared: the module
+      # system cannot remove an attribute that another module, such as an imported profile, sets.
+      declaredPublishers = builtins.removeAttrs config.publishers config.publisherAliases;
+      canonicalPublishers = lib.mapAttrs (_type: lib.filterAttrs (_name: publisher: publisher.enable)) declaredPublishers;
+      addressesOf = publishers: lib.concatLists (lib.mapAttrsToList
+        (type: instances: map (name: "${type}.${name}") (builtins.attrNames instances))
+        publishers);
+      publisherAddresses = addressesOf canonicalPublishers;
+      declaredAddresses = addressesOf declaredPublishers;
       publisherNodes = builtins.listToAttrs (lib.concatLists (lib.mapAttrsToList
         (type: publishers: lib.mapAttrsToList
           (name: publisher: lib.nameValuePair "${type}.${name}" publisher)
           publishers)
         canonicalPublishers));
+      # Edges to a disabled publisher are dropped with it.
       resolvePublisherAfter = address:
-        publisherNodes.${address}.after
-        ++ builtins.filter
-          (other: builtins.elem address publisherNodes.${other}.before)
-          publisherAddresses;
+        lib.optionals (publisherNodes ? ${address}) (
+          builtins.filter (dependency: builtins.elem dependency publisherAddresses) publisherNodes.${address}.after
+          ++ builtins.filter
+            (other: builtins.elem address publisherNodes.${other}.before)
+            publisherAddresses
+        );
       publisherReferences = lib.concatLists (lib.mapAttrsToList
         (address: publisher:
           map (reference: { inherit address reference; option = "after"; }) publisher.after
           ++ map (reference: { inherit address reference; option = "before"; }) publisher.before)
         publisherNodes);
       unknownPublisherReferences = builtins.filter
-        ({ reference, ... }: !(builtins.elem reference publisherAddresses))
+        ({ reference, ... }: !(builtins.elem reference declaredAddresses))
         publisherReferences;
       selfDependentPublishers = lib.unique (map
         ({ address, ... }: address)
@@ -77,8 +138,14 @@
       # pushed, so every instance claims what it writes, rendered with the sample version. The CLI
       # renders the same templates again with the version it releases.
       sampleVersion = "1.2.3";
+      # A `{var.<key>}` placeholder of `publish --impure` stays as written; its value is only known
+      # to the CLI.
       renderTemplate = builtins.replaceStrings [ "{version}" "{major}" "{minor}" "{patch}" ]
         ([ sampleVersion ] ++ lib.splitString "." sampleVersion);
+      # Replaces every `{var.<key>}` placeholder by `value`, to check what a template renders to.
+      fillVariables = value: template: lib.concatMapStrings
+        (part: if builtins.isList part then value else part)
+        (builtins.split "[{]var[.][A-Za-z0-9_-]+[}]" template);
       publisherClaims = lib.concatLists (lib.mapAttrsToList
         (address: publisher: map
           (claim: claim // {
@@ -202,6 +269,8 @@
               `dependencies."@scope/pkg".version`, or `a.'x.y'.b`.
             '';
           };
+
+          spelling = spellingOption;
         };
       };
 
@@ -211,6 +280,8 @@
           default = "VERSION";
           description = "Repository-relative path to the file that contains nothing but the version.";
         };
+
+        options.spelling = spellingOption;
       };
 
       regexModule = {
@@ -225,6 +296,8 @@
             example = "^version: (?<version>\\S+)$";
             description = "Rust regular expression that matches the file exactly once, with a capture group named `version`; `^` and `$` match at line boundaries.";
           };
+
+          spelling = spellingOption;
         };
       };
 
@@ -343,6 +416,13 @@
         }:
         { name, ... }: {
           options = {
+            enable = mkOption {
+              type = types.bool;
+              default = true;
+              example = false;
+              description = "Whether the publisher is part of the release. A disabled publisher is left out of the declaration, together with the `after` and `before` edges that name it, such as a GitHub Release in a profile for `publish --impure` that imports the release's publishers.";
+            };
+
             after = mkOption ({
               type = types.listOf types.nonEmptyStr;
               default = afterDefault;
@@ -416,6 +496,12 @@
           type = types.nonEmptyStr;
           defaultText = lib.literalMD "read from the [version files](https://presswerk.dev/reference/version-files/)";
           description = "Release version; every version file must declare the same one.";
+        };
+
+        impure = mkOption {
+          type = types.bool;
+          default = false;
+          description = "Whether the declaration is only for `presswerk publish --impure`, such as a profile for the builds of pull requests. Every other command, `plan` and `prepare` included, refuses it, so it can never produce a release. Only such a declaration may have an OCI image publisher without tags, which moves nothing but its aliases.";
         };
 
         stable = mkOption {
@@ -648,7 +734,7 @@
             } // lib.optionalAttrs (valueExample != null) { example = valueExample; });
           });
           # The version that claims and templates are rendered with; its parts differ.
-          inherit sampleVersion renderTemplate;
+          inherit sampleVersion renderTemplate fillVariables;
         };
 
         analyzer.gitmoji.catalog = lib.mapAttrs (_shortcode: lib.mapAttrs (_field: lib.mkDefault)) gitmojiCatalog;
@@ -714,50 +800,14 @@
           }
         ];
 
-        version =
-          let
-            read = path: builtins.readFile (config.sourceRoot + "/${path}");
-            keyed = kind: parse: lib.mapAttrsToList
-              (
-                name: file:
-                  lib.mkDefinition {
-                    file = "versionFiles.${kind}.${name} (${file.path})";
-                    value = lib.getAttrFromPath (keySegments "versionFiles.${kind}.${name}.key" file.key) (parse (read file.path));
-                  }
-              )
-              config.versionFiles.${kind};
-          in
-          lib.mkMerge (
-            lib.mapAttrsToList
-              (
-                name: cargo:
-                  lib.mkDefinition {
-                    file = "versionFiles.cargo.${name} (${cargo.cargoToml})";
-                    value = (builtins.fromTOML (read cargo.cargoToml)).package.version;
-                  }
-              )
-              config.versionFiles.cargo
-            ++ lib.mapAttrsToList
-              (
-                name: workspace:
-                  lib.mkDefinition {
-                    file = "versionFiles.cargoWorkspace.${name} (${workspace.cargoToml})";
-                    value = (builtins.fromTOML (read workspace.cargoToml)).workspace.package.version;
-                  }
-              )
-              config.versionFiles.cargoWorkspace
-            ++ keyed "toml" builtins.fromTOML
-            ++ keyed "json" builtins.fromJSON
-            ++ lib.mapAttrsToList
-              (
-                name: plain:
-                  lib.mkDefinition {
-                    file = "versionFiles.plain.${name} (${plain.path})";
-                    value = lib.removeSuffix "\r" (lib.removeSuffix "\n" (read plain.path));
-                  }
-              )
-              config.versionFiles.plain
-          );
+        # Every file defines the version in SemVer; a file spelled in PEP 440 decodes its
+        # spelling first, which the strict table makes unambiguous.
+        version = lib.mkMerge (map
+          (file: lib.mkDefinition {
+            inherit (file) file;
+            value = if file.spelling == "pep440" then pep440ToSemver file.file file.value else file.value;
+          })
+          readVersionFiles);
       };
     };
 }

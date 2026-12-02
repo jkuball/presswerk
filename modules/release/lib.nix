@@ -17,6 +17,9 @@ in
       releaseConfig = evaluated.config;
       failedAssertions = builtins.filter (assertion: !assertion.assertion) releaseConfig.assertions;
       assertionMessage = lib.concatMapStringsSep "\n" (assertion: "- ${assertion.message}") failedAssertions;
+      # The default spelling stays out of the declaration, so that CLIs before the option still
+      # read it.
+      spelling = file: lib.optionalAttrs (file.spelling != "semver") { inherit (file) spelling; };
     in
     assert builtins.seq releaseConfig.sourceRoot true;
     assert lib.assertMsg (failedAssertions == [ ]) "Release module assertions failed:\n${assertionMessage}";
@@ -60,25 +63,25 @@ in
         (_name: file: {
           inherit (file) path;
           toml = file.key;
-        })
+        } // spelling file)
         releaseConfig.versionFiles.toml
       ++ lib.mapAttrsToList
         (_name: file: {
           inherit (file) path;
           json = file.key;
-        })
+        } // spelling file)
         releaseConfig.versionFiles.json
       ++ lib.mapAttrsToList
         (_name: file: {
           inherit (file) path;
           plain = { };
-        })
+        } // spelling file)
         releaseConfig.versionFiles.plain
       ++ lib.mapAttrsToList
         (_name: file: {
           inherit (file) path;
           regex = file.pattern;
-        })
+        } // spelling file)
         releaseConfig.versionFiles.regex
       ++ lib.mapAttrsToList
         (_name: badge: {
@@ -104,12 +107,18 @@ in
       changelog = releaseConfig.changelog;
       # Each type decides what its instances write into the declaration; `after` and `claims` are
       # shared.
+      # A disabled publisher is left out.
       publishers = lib.mapAttrs
-        (_type: lib.mapAttrs (_name: publisher: publisher.declaration // { after = publisher.resolvedAfter; inherit (publisher) claims; }))
+        (_type: instances: lib.mapAttrs (_name: publisher: publisher.declaration // { after = publisher.resolvedAfter; inherit (publisher) claims; })
+          (lib.filterAttrs (_name: publisher: publisher.enable) instances))
         (builtins.removeAttrs releaseConfig.publishers releaseConfig.publisherAliases);
     }
     # Only a declared trust is written, so declarations without one keep their shape.
     // lib.optionalAttrs (releaseConfig.trustedPredecessor != null) {
       trustedPredecessor = { inherit (releaseConfig.trustedPredecessor) tag commit; };
+    }
+    # Likewise, only an impure-only declaration carries the flag.
+    // lib.optionalAttrs releaseConfig.impure {
+      impure = true;
     };
 }

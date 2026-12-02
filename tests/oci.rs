@@ -1535,6 +1535,85 @@ fn aliases_move_only_to_a_higher_final_version() {
 }
 
 #[test]
+fn an_impure_pre_release_moves_its_aliases_forward_only() {
+    let registry = MockRegistry::start();
+    let images = Images::new("hello");
+    let repository = registry.repository();
+    let impure = |aliases: &[&str]| {
+        registry
+            .publisher(images.platforms(), &["{version}"], aliases)
+            .with_impure(true)
+    };
+    let alias = |steps: Vec<ArtifactStep>| steps.last().unwrap().step.clone();
+
+    let newer = release("1.3.0-pr123.1795962700.gbbb");
+    impure(&["pr123"])
+        .publish(&newer, &Context::detached())
+        .unwrap();
+    assert_eq!(
+        registry.tag("pr123"),
+        registry.tag("1.3.0-pr123.1795962700.gbbb")
+    );
+
+    // An older build that finishes later leaves the alias at the newer one.
+    let older = release("1.3.0-pr123.1795962600.gaaa");
+    let steps = impure(&["pr123"])
+        .publish(&older, &Context::detached())
+        .unwrap();
+    assert_eq!(
+        alias(steps),
+        AssetStep::Kept("1.3.0-pr123.1795962700.gbbb is higher".into())
+    );
+    assert_eq!(
+        registry.tag("pr123"),
+        registry.tag("1.3.0-pr123.1795962700.gbbb")
+    );
+
+    // Without --impure, the same pre-release moves nothing.
+    let steps = registry
+        .publisher(images.platforms(), &["{version}"], &["pr124"])
+        .publish(
+            &release("1.3.0-pr124.1795962800.gccc"),
+            &Context::detached(),
+        )
+        .unwrap();
+    assert_eq!(alias(steps), AssetStep::Kept("pre-release".into()));
+    assert_eq!(registry.tag("pr124"), None);
+
+    // A publisher without tags moves nothing but its aliases, and a rerun writes nothing.
+    let only_aliases = registry
+        .publisher(images.platforms(), &[], &["latest"])
+        .with_impure(true);
+    let build = release("0.0.1-main.1795962900.gddd");
+    assert_eq!(
+        only_aliases.state(&build, &Context::detached()).unwrap(),
+        PublisherState::Missing
+    );
+    let steps = only_aliases.publish(&build, &Context::detached()).unwrap();
+    assert_eq!(
+        steps.last().unwrap(),
+        &step(ALIAS, &format!("{repository}:latest"), AssetStep::Uploaded)
+    );
+    assert!(registry.tag("0.0.1-main.1795962900.gddd").is_none());
+    assert_eq!(
+        only_aliases.state(&build, &Context::detached()).unwrap(),
+        PublisherState::Published
+    );
+    let writes = registry.writes().len();
+    only_aliases.publish(&build, &Context::detached()).unwrap();
+    assert_eq!(registry.writes().len(), writes);
+    // Different images under the same version fail before anything is written.
+    let other = Images::new("other");
+    let conflicting = registry
+        .publisher(other.platforms(), &[], &["latest"])
+        .with_impure(true);
+    assert!(matches!(
+        conflicting.state(&build, &Context::detached()).unwrap(),
+        PublisherState::Conflicting(_)
+    ));
+}
+
+#[test]
 fn a_public_repository_is_read_anonymously_with_pull_access_only() {
     let registry = MockRegistry::start();
     let images = Images::new("hello");

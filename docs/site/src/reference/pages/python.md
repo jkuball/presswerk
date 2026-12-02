@@ -100,20 +100,28 @@ so a mismatched build leaves no release state behind. Nothing else is checked; t
 whether the metadata is valid. Its core metadata fields are sent with each upload unchanged, as
 `twine` and `uv publish` send them.
 
+Presswerk compares versions by PEP 440, in the spelling of the release version from the
+[built-in table](/reference/version-files/#spelling): a release keeps its version, and the
+pre-release `1.4.0-rc.1` is published as `1.4.0rc1`, `1.4.0-beta.2` as `1.4.0b2`, and
+`1.4.0-alpha.3` as `1.4.0a3`. A version from
+[`presswerk version describe`](/guide/model/#describe-commits-as-versions), such as
+`1.3.0-pr123.1795962612.g0123abc…`, is spelled as `describe --format pep440` gives it for the same
+commit, `1.3.0.dev1795962612001194684`. A pre-release outside the table, such as `1.4.0-dev.1`, fails
+`plan` and `prepare`, and build metadata such as `1.4.0+build.5` fails too, because indexes refuse
+local versions.
+
 Keep the version in `pyproject.toml` among the release's
-[version files](/reference/version-files/):
+[version files](/reference/version-files/), spelled in PEP 440:
 
 ```nix presswerk-module
 {
   versionFiles.toml.pyproject = {
     path = "pyproject.toml";
     key = "project.version";
+    spelling = "pep440";
   };
 }
 ```
-
-Pre-release versions cannot be published yet, because
-their SemVer and PEP 440 spellings differ, such as `1.4.0-rc.1` and `1.4.0rc1`.
 
 ## Behavior
 
@@ -151,6 +159,21 @@ base64-encoded service account key.
 Presswerk reads the simple API anonymously and sends the credentials there only when the index asks
 for them, as pip does. So `plan` and `prepare` need no credentials for a public index such as PyPI,
 and its upload token never reaches the simple API.
+
+## Impure publication
+
+[`presswerk publish --impure`](/guide/impure-publication/) uploads the distributions under the
+PEP 440 spelling of the run's version. That works only for a SemVer version in the form of
+`presswerk version describe`, such as `1.3.0-dev.1795962612.g0123abc…`, which Python spells
+`1.3.0.dev1795962612001194684`: the other pre-releases a Python publisher can spell, `alpha`,
+`beta`, and `rc`, are those of `prepare --pre`, which an impure publication never takes.
+
+- **Placeholders:** none of its options take `{var.<key>}`.
+- **Artifacts:** `--artifact python.<name>=<path>` takes a wheel (`.whl`) or an sdist (`.tar.gz`);
+  repeat it for every distribution. Presswerk reads each version from `Version` in its `METADATA`
+  or `PKG-INFO` and compares it with the version of the run in PEP 440. A Python file never names
+  the version: it comes from `--version` or from an artifact of another publisher that carries a
+  SemVer version, such as an npm tarball.
 
 ## Options
 

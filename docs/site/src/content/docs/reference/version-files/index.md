@@ -147,6 +147,38 @@ versionFiles.badge.default = { };
 Presswerk only writes it: the badge does not carry the version, so a release needs another version
 file, and editing or deleting the badge never blocks a release.
 
+## Spelling
+
+A [TOML, JSON](#toml-and-json), [plain](#plain), or [regex](#regex) file spells the version in
+SemVer, such as `1.4.0-rc.1`, unless its `spelling` says otherwise. Python packaging needs the
+[PEP 440](https://peps.python.org/pep-0440/) spelling, such as `1.4.0rc1`, so declare it for
+`pyproject.toml` and for any other file that a Python build reads:
+
+```nix presswerk-module
+versionFiles.toml.pyproject = {
+  path = "pyproject.toml";
+  key = "project.version";
+  spelling = "pep440";
+};
+```
+
+There is no general conversion from SemVer to PEP 440, so `"pep440"` spells only these versions:
+
+| SemVer | PEP 440 |
+| --- | --- |
+| `1.4.0` | `1.4.0` |
+| `1.4.0-alpha.1` | `1.4.0a1` |
+| `1.4.0-beta.1` | `1.4.0b1` |
+| `1.4.0-rc.1` | `1.4.0rc1` |
+
+`prepare` fails for any other version, such as `1.4.0-dev.1`, `1.4.0-c.1`, or one with build
+metadata, instead of guessing a spelling, so two SemVer versions never share one Python version. A file spelled in PEP 440 must hold exactly the spelling from the table;
+the flake and the CLI refuse other forms that PEP 440 would normalize, such as `1.4.0-rc.1` or
+`1.4.0.0`.
+
+The flake and the CLI read the spelling back through the same table, `1.4.0rc1` as `1.4.0-rc.1`,
+and compare it with the other version files like any version.
+
 ## Other formats
 
 Declaring version files for other formats, such as YAML, in the flake itself is planned. Until

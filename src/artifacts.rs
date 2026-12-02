@@ -61,6 +61,34 @@ fn fetch_from<'a>(
     })
 }
 
+/// Adds `directory` to the Nix store as it is, for `publish --impure --artifact`, and returns its
+/// store path. The path follows from the contents and names of its files alone, so the same files
+/// get the same path wherever they come from, and changed bytes get another one.
+pub fn add(directory: &Path) -> Result<String, ArtifactError> {
+    add_to(None, directory)
+}
+
+fn add_to(store: Option<&str>, directory: &Path) -> Result<String, ArtifactError> {
+    let output = nix_command("nix-store", store)
+        .arg("--add")
+        .arg(directory)
+        .output()
+        .context("run nix-store --add")
+        .map_err(ArtifactError::Nix)?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(ArtifactError::Nix(anyhow::anyhow!(
+            "could not add {} to the Nix store: {}",
+            directory.display(),
+            stderr.trim_end()
+        )));
+    }
+    String::from_utf8(output.stdout)
+        .map(|path| path.trim().to_owned())
+        .context("nix-store --add printed no UTF-8 path")
+        .map_err(ArtifactError::Nix)
+}
+
 /// A `command` that talks to the Nix store at `store`, or to the default store when it is `None`.
 fn nix_command(program: &str, store: Option<&str>) -> Command {
     let mut command = Command::new(program);
@@ -161,7 +189,7 @@ impl Error for ArtifactError {}
 
 #[cfg(test)]
 mod tests {
-    use super::{fetch_from, nix_command, store_path_root};
+    use super::{add_to, fetch_from, nix_command, store_path_root};
 
     fn nix_store(store: &str, args: &[&str]) -> String {
         let output = nix_command("nix-store", Some(store))
@@ -205,6 +233,32 @@ mod tests {
         drop(roots);
         nix_store(&store, &["--gc"]);
         assert!(!is_valid(&store, &path), "{path} survived without a root");
+    }
+
+    #[test]
+    fn added_artifacts_are_named_by_their_contents_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let store = format!(
+            "local?root={}",
+            root.path().canonicalize().unwrap().display()
+        );
+        let directory = |parent: &str, bytes: &str| {
+            let directory = root.path().join(parent).join("presswerk-artifacts");
+            std::fs::create_dir_all(&directory).unwrap();
+            std::fs::write(directory.join("image.tar.gz"), bytes).unwrap();
+            directory
+        };
+        let first = add_to(Some(&store), &directory("first", "image")).unwrap();
+        // The same bytes from another workspace are the same artifact.
+        assert_eq!(
+            add_to(Some(&store), &directory("second", "image")).unwrap(),
+            first
+        );
+        // Other bytes at the same path are another one.
+        assert_ne!(
+            add_to(Some(&store), &directory("first", "changed")).unwrap(),
+            first
+        );
     }
 
     #[test]

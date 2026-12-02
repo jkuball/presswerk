@@ -69,9 +69,11 @@ always the release version:
 
 ## Tag and aliases
 
-Every npm publish sends one dist-tag with the version; the npm client defaults to `latest`.
-Presswerk makes the choice explicit with `tag`. It is set together with the upload and never
-moved afterwards: a rerun for a version that already exists does not touch it, and a tag that has
+Every npm publish sends one dist-tag with the version. Without `tag`, Presswerk uploads a final
+version with `latest`, as the npm client does, and a pre-release with its first pre-release
+identifier: `1.4.0-rc.1` with `rc`, `1.4.0-beta.2` with `beta`, and `1.4.0-alpha.1` with `alpha`.
+A declared `tag` is used for every version instead. The tag is set together with the upload and
+never moved afterwards: a rerun for a version that already exists does not touch it, and a tag that has
 since moved to another version is not a conflict.
 
 `aliases` are dist-tags that follow the release line, such as `latest` or `release-{major}`. They
@@ -94,10 +96,16 @@ The recommended setup is a dedicated tag with `latest` as an alias:
 }
 ```
 
-`latest` then only ever moves forward. `tag = "latest";` without aliases works too, including with
-registries that have no dist-tag API, but the upload then always sets `latest`: publishing an older
+`latest` then only ever moves forward. Leaving `tag` unset without aliases works too, including
+with registries that have no dist-tag API, but the upload of a final version then always sets
+`latest`: publishing an older
 version, such as a maintenance release or a republish, moves `latest` back to it on its first
 upload.
+
+A pre-release never takes `latest`, so `npm install` keeps installing the last final version. With
+`tag = "latest";`, a pre-release fails before anything is written; leave `tag` unset or declare
+another one. Without `tag`, a pre-release whose first identifier is `latest`, one of the aliases,
+or a tag npm refuses, such as `1.4.0-1`, fails as well. A tagged pre-release moves no alias.
 
 npm refuses dist-tags that read as a version or a range, such as `1.2`, `v1`, or `||`, as the
 [npm documentation](https://docs.npmjs.com/cli/commands/npm-dist-tag#caveats) explains. Tags
@@ -148,7 +156,21 @@ be given as `username.value`.
   `registry = "http://localhost:4873";` with `username` and `password` of a Verdaccio user.
 
 Registries without the dist-tag API, possibly Google Artifact Registry and GitHub Packages, leave
-the aliases unset with a warning. Use `tag = "latest";` without aliases there.
+the aliases unset with a warning. Leave `tag` unset and declare no aliases there.
+
+## Impure publication
+
+Under [`presswerk publish --impure`](/guide/impure-publication/), a pre-release moves the aliases
+of its profile, only forward, like a release does. An alias that uses `{major}`, `{minor}`, or
+`{patch}` fails the run. The dist-tag of the upload itself is different: npm sets it with every
+upload, so it is last writer wins, and an older build that finishes after a newer one moves it
+back. Give the builds that share a dist-tag one concurrency group in CI, so that they never upload
+at the same time.
+
+- **Placeholders:** `tag` and `aliases` may use `{var.<key>}`, such as `tag = "snapshot-{var.channel}"`.
+- **Artifacts:** `--artifact npm.<name>=<path>` takes one package tarball (`.tgz`). Presswerk reads
+  its version from `version` in its `package.json`, which also names the version of the run when
+  `--version` is not given.
 
 ## Options
 

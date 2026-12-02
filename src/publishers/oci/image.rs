@@ -90,7 +90,8 @@ impl OciImageDeclaration {
         }
     }
 
-    fn validate(&self) -> Result<(), String> {
+    /// Checks the declaration; only an impure-only declaration may push nothing but aliases.
+    fn validate(&self, impure_only: bool) -> Result<(), String> {
         RepositoryReference::parse(&self.repository)?;
         if self.platforms.is_empty() {
             return Err("an OCI image publisher needs at least one image".into());
@@ -103,7 +104,7 @@ impl OciImageDeclaration {
                 ));
             }
         }
-        validate_tag_templates(&self.tags, &self.aliases)?;
+        validate_tag_templates(&self.tags, &self.aliases, impure_only)?;
         match self.compression {
             Compression::Gzip { level } if !(1..=9).contains(&level) => {
                 return Err(format!("gzip level {level} must be between 1 and 9"));
@@ -149,7 +150,8 @@ impl OciImage {
                 .map(|(platform, path)| (platform.clone(), PathBuf::from(path))),
             declaration.compression,
         )?
-        .with_trusted_predecessor(ctx.session.trusted_predecessor.clone());
+        .with_trusted_predecessor(ctx.session.trusted_predecessor.clone())
+        .with_impure(ctx.session.impure);
         Ok(self.runner.get_or_init(|| runner))
     }
 }
@@ -159,8 +161,45 @@ impl PublisherType for OciImage {
     const ALIASES: &'static [&'static str] = &["oci"];
 
     fn from_declaration(declaration: &Value) -> Result<Self, DeclarationError> {
+        Self::decode(declaration, false)
+    }
+
+    fn from_impure_declaration(declaration: &Value) -> Result<Self, DeclarationError> {
+        Self::decode(declaration, true)
+    }
+
+    /// Replaces the image of a publisher with a single platform; the platform stays as declared
+    /// and is checked against the image's config when it is pushed. The version annotation comes
+    /// from the run, so no version is read.
+    fn replace_artifacts(
+        declaration: &mut Value,
+        files: &[PathBuf],
+        stored: &Path,
+    ) -> Result<Vec<crate::publishers::ReplacedArtifact>, String> {
+        let platforms = declaration
+            .get_mut("platforms")
+            .and_then(Value::as_object_mut)
+            .ok_or("the declaration has no platforms")?;
+        let ([file], 1) = (files, platforms.len()) else {
+            return Err(format!(
+                "--artifact replaces the image of an oci-image publisher with exactly one platform, given {} images for {} platforms",
+                files.len(),
+                platforms.len()
+            ));
+        };
+        for path in platforms.values_mut() {
+            *path = Value::String(crate::publishers::stored_file(stored, file)?);
+        }
+        Ok(Vec::new())
+    }
+}
+
+impl OciImage {
+    fn decode(declaration: &Value, impure_only: bool) -> Result<Self, DeclarationError> {
         let declaration: OciImageDeclaration = shared::decode(declaration)?;
-        declaration.validate().map_err(DeclarationError::Invalid)?;
+        declaration
+            .validate(impure_only)
+            .map_err(DeclarationError::Invalid)?;
         Ok(Self {
             declaration,
             runner: OnceLock::new(),
@@ -357,6 +396,15 @@ impl Publisher for OciImage {
     fn labels(&self) -> Labels {
         LABELS
     }
+
+    fn check_impure(&self) -> Result<(), String> {
+        match shared::alias::partial_version_template(&self.declaration.aliases) {
+            Some(alias) => Err(format!(
+                "OCI alias {alias:?} follows part of the version, which `publish --impure` must not move; override the aliases of this profile, such as with lib.mkForce"
+            )),
+            None => Ok(()),
+        }
+    }
 }
 
 /// One rendered tag of a release.
@@ -385,13 +433,21 @@ fn is_valid_tag(tag: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
 }
 
-/// Check tag and alias templates before any version is known.
-pub fn validate_tag_templates(tags: &[String], aliases: &[String]) -> Result<(), String> {
-    if tags.is_empty() {
+/// Check tag and alias templates before any version is known. Only an impure-only declaration
+/// may declare no tag, to push nothing but its aliases.
+pub fn validate_tag_templates(
+    tags: &[String],
+    aliases: &[String],
+    impure_only: bool,
+) -> Result<(), String> {
+    if tags.is_empty() && !impure_only {
         return Err(
-            "an OCI image publisher needs at least one tag, so every release has a tag of its own"
+            "an OCI image publisher needs at least one tag, so every release has a tag of its own; only a declaration with impure = true may push nothing but aliases"
                 .into(),
         );
+    }
+    if tags.is_empty() && aliases.is_empty() {
+        return Err("an OCI image publisher needs at least one tag or alias".into());
     }
     if let Some(tag) = tags.iter().find(|tag| !tag.contains(VERSION_PLACEHOLDER)) {
         return Err(format!(
@@ -1028,6 +1084,8 @@ pub struct OciImagePublisher {
     /// The version of a trusted predecessor released by another tool, whose aliases this release
     /// takes over.
     predecessor: Option<Version>,
+    /// Whether the run is `publish --impure`, whose pre-release moves the aliases forward.
+    impure: bool,
 }
 
 /// An index the registry already holds for this release, which further tags point to.
@@ -1059,7 +1117,15 @@ impl OciImagePublisher {
             platforms,
             compression,
             predecessor: None,
+            impure: false,
         })
+    }
+
+    /// Let a pre-release move the aliases forward, as `publish --impure` does.
+    #[must_use]
+    pub fn with_impure(mut self, impure: bool) -> Self {
+        self.impure = impure;
+        self
     }
 
     /// Take over the aliases that another tool pushed for the trusted predecessor `version`, as
@@ -1149,14 +1215,14 @@ impl OciImagePublisher {
                 ),
             }),
             OciTag::Alias(name) => {
-                let prerelease = !release.version.pre.is_empty();
+                let prerelease = !release.version.pre.is_empty() && !self.impure;
                 // Aliases are best effort: an alias that cannot be read is reported, not fatal.
                 let current = match self.registry.manifest(name) {
                     Ok(current) => current,
                     Err(error) => return Ok((TagState::Unknown(error.to_string()), None)),
                 };
                 let Some((actual, manifest)) = current else {
-                    let state = match shared::alias::position(None, &release.version) {
+                    let state = match shared::alias::position(None, &release.version, self.impure) {
                         Position::Kept(reason) => TagState::Kept(reason),
                         _ => TagState::Missing,
                     };
@@ -1182,7 +1248,8 @@ impl OciImagePublisher {
                         Err(error) => TagState::Unknown(error.to_string()),
                     },
                     Some(current) => {
-                        match shared::alias::position(Some(&current), &release.version) {
+                        match shared::alias::position(Some(&current), &release.version, self.impure)
+                        {
                             Position::Missing | Position::Behind => TagState::Behind,
                             Position::Kept(reason) => TagState::Kept(reason),
                             Position::Same => TagState::Conflicting(format!(
@@ -1634,6 +1701,21 @@ impl OciImagePublisher {
             .iter()
             .filter(|(tag, _)| matches!(tag, OciTag::Version(_)))
             .collect();
+        if version_tags.is_empty() {
+            // Only aliases: they are the publication, so it is complete once each points to
+            // this release or is kept, such as at a higher version.
+            return Ok(
+                if inspection
+                    .tags
+                    .iter()
+                    .all(|(_, state)| matches!(state, TagState::Matching | TagState::Kept(_)))
+                {
+                    PublisherState::Published
+                } else {
+                    PublisherState::Missing
+                },
+            );
+        }
         Ok(
             if version_tags
                 .iter()
@@ -1763,9 +1845,12 @@ mod tests {
         let strings =
             |templates: &[&str]| templates.iter().map(|&t| t.to_owned()).collect::<Vec<_>>();
         let validate = |tags: &[&str], aliases: &[&str]| {
-            validate_tag_templates(&strings(tags), &strings(aliases))
+            validate_tag_templates(&strings(tags), &strings(aliases), false)
         };
         assert!(validate(&[], &["latest"]).is_err());
+        // Only an impure-only declaration moves nothing but aliases, and it needs one.
+        validate_tag_templates(&[], &strings(&["latest"]), true).unwrap();
+        assert!(validate_tag_templates(&[], &[], true).is_err());
         assert!(validate(&["latest"], &[]).is_err());
         assert!(validate(&["{version}"], &["{version}-slim"]).is_err());
         assert!(validate(&["{version}"], &["{unknown}"]).is_err());

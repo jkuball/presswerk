@@ -64,6 +64,31 @@ let
     };
   };
   versionFixture = builtins.toFile "VERSION" "1.2.3\n";
+  pep440PyprojectFixture = builtins.toFile "pyproject.toml" ''
+    [project]
+    version = "1.2.3rc1"
+  '';
+  semverPyprojectFixture = builtins.toFile "pyproject.toml" ''
+    [project]
+    version = "1.2.3-rc.1"
+  '';
+  rcCargoTomlFixture = builtins.toFile "Cargo.toml" ''
+    [package]
+    version = "1.2.3-rc.1"
+  '';
+  aliasCargoTomlFixture = builtins.toFile "Cargo.toml" ''
+    [package]
+    version = "1.2.3-c.1"
+  '';
+  devCargoTomlFixture = builtins.toFile "Cargo.toml" ''
+    [package]
+    version = "1.2.3-dev.1"
+  '';
+  pep440Pyproject = path: {
+    path = builtins.baseNameOf path;
+    key = "project.version";
+    spelling = "pep440";
+  };
   fixtureRoot = builtins.dirOf cargoTomlFixture;
   cargoToml = builtins.baseNameOf cargoTomlFixture;
   otherToml = builtins.baseNameOf otherTomlFixture;
@@ -388,6 +413,55 @@ in
           badge.colorScheme = "auto";
         }
       ];
+    };
+
+    "test a file spelled in PEP 440 defines the version in SemVer and keeps its spelling" = {
+      expr =
+        let
+          release = mkRelease {
+            sourceRoot = fixtureRoot;
+            versionFiles.toml.pyproject = pep440Pyproject pep440PyprojectFixture;
+          };
+        in
+        { inherit (release) version versionFiles; };
+      expected = {
+        version = "1.2.3-rc.1";
+        versionFiles = [
+          {
+            path = builtins.baseNameOf pep440PyprojectFixture;
+            toml = "project.version";
+            spelling = "pep440";
+          }
+        ];
+      };
+    };
+
+    "test SemVer files agree with a file spelled in PEP 440" = {
+      expr = (mkRelease {
+        sourceRoot = fixtureRoot;
+        versionFiles.cargo.example.cargoToml = builtins.baseNameOf rcCargoTomlFixture;
+        versionFiles.toml.pyproject = pep440Pyproject pep440PyprojectFixture;
+      }).version;
+      expected = "1.2.3-rc.1";
+    };
+
+    "test files spelled in PEP 440 must carry the version" = {
+      expr = map
+        (cargo: succeeds (mkRelease {
+          sourceRoot = fixtureRoot;
+          versionFiles.cargo.example.cargoToml = builtins.baseNameOf cargo;
+          versionFiles.toml.pyproject = pep440Pyproject pep440PyprojectFixture;
+        }))
+        [ cargoTomlFixture devCargoTomlFixture aliasCargoTomlFixture ];
+      expected = [ false false false ];
+    };
+
+    "test a file spelled in PEP 440 must hold the normalized spelling" = {
+      expr = succeeds (mkRelease {
+        sourceRoot = fixtureRoot;
+        versionFiles.toml.pyproject = pep440Pyproject semverPyprojectFixture;
+      }).version;
+      expected = false;
     };
 
     "test TOML, JSON, and plain files define the version and normalize" = {
@@ -1026,10 +1100,11 @@ in
           { tag = "2026-lts"; }
           { tag = "v2-next"; aliases = [ "latest" "{major}-lts" ]; }
           { registry = "https://registry.example.org:8443/npm/"; }
+          # Without a tag, final versions are uploaded with latest.
+          { remove = [ "tag" ]; aliases = [ ]; }
           # Every option without a default is required.
           { remove = [ "registry" ]; }
           { remove = [ "access" ]; }
-          { remove = [ "tag" ]; }
           { access = "private"; }
           { name = "scope/pi-extension"; }
           { registry = "registry.npmjs.org"; }
@@ -1059,9 +1134,10 @@ in
           { aliases = [ "{version}" ]; }
           # The tag is never moved, so it is no alias.
           { aliases = [ "presswerk" ]; }
+          { remove = [ "tag" ]; }
           { aliases = [ "latest" "latest" ]; }
         ];
-      expected = [ true true true true true true true true true true ] ++ builtins.genList (_: false) 29;
+      expected = builtins.genList (_: true) 11 ++ builtins.genList (_: false) 29;
     };
 
     "test npm dist-tag assertions link the npm rule" = {
@@ -1071,12 +1147,23 @@ in
           { tag = "v1"; }
           { aliases = [ "release-{major}" "{major}.{minor}" ]; }
           { aliases = [ "presswerk" ]; }
+          { tag = null; }
         ];
       expected = [
         "publishers.npm.default.tag \"v1\" looks like a version or range, which npm refuses as a dist-tag (https://docs.npmjs.com/cli/commands/npm-dist-tag#caveats)"
         "publishers.npm.default.aliases render to [\"1.2\"] for version 1.2.3, which look like a version or range, which npm refuses as a dist-tag (https://docs.npmjs.com/cli/commands/npm-dist-tag#caveats)"
         "publishers.npm.default.aliases must not contain the tag \"presswerk\": the tag is set with the upload and never moved"
+        "publishers.npm.default.aliases must not contain the tag \"latest\" that final versions are uploaded with when tag is unset: the tag is set with the upload and never moved"
       ];
+    };
+
+    "test an unset npm tag stays out of the declaration" = {
+      expr = (mkRelease {
+        sourceRoot = fixtureRoot;
+        versionFiles.cargo.example.cargoToml = cargoToml;
+        publishers.npm.default = npmPublisher // { tag = null; aliases = [ ]; };
+      }).publishers.npm.default ? tag;
+      expected = false;
     };
 
     "test npm publishers of one package claim its versions and aliases" = {
@@ -1856,6 +1943,186 @@ in
         };
       });
       expected = false;
+    };
+
+    "test only an impure declaration carries the impure flag" = {
+      expr = {
+        pure = defaults ? impure;
+        impure = (mkRelease {
+          inherit sourceRoot;
+          versionFiles.cargo.presswerk = { };
+          impure = true;
+        }).impure;
+      };
+      expected = {
+        pure = false;
+        impure = true;
+      };
+    };
+
+    "test a disabled publisher leaves the declaration with its edges" = {
+      expr =
+        let
+          release = {
+            sourceRoot = fixtureRoot;
+            versionFiles.cargo.example.cargoToml = cargoToml;
+            imports = [ publisher ];
+            publishers.github-release.default.after = [ ];
+            publishers.oci-image.image = imagePublisher // {
+              before = [ "github-release.default" ];
+            };
+            publishers.oci-image.debug = imagePublisher // {
+              tags = [ "{version}-debug" ];
+              after = [ "github-release.default" ];
+            };
+          };
+          profile = mkRelease {
+            imports = [ release ];
+            publishers.github-release.default.enable = false;
+            # A disabled publisher is not checked, even if it is incomplete.
+            publishers.oci-image.broken = { enable = false; platforms = { }; };
+          };
+        in
+        {
+          release = (mkRelease release).publishers.github-release.default.after;
+          github = profile.publishers.github-release;
+          images = builtins.attrNames profile.publishers.oci-image;
+          debugAfter = profile.publishers.oci-image.debug.after;
+        };
+      expected = {
+        release = [ "oci-image.image" ];
+        github = { };
+        images = [ "debug" "image" ];
+        debugAfter = [ ];
+      };
+    };
+
+    "test only an impure declaration has OCI images without tags" = {
+      expr = map
+        (settings: succeeds (mkRelease ({
+          sourceRoot = fixtureRoot;
+          versionFiles.cargo.example.cargoToml = cargoToml;
+          publishers.oci-image.default = imagePublisher // { tags = [ ]; } // settings.image;
+        } // builtins.removeAttrs settings [ "image" ])).publishers.oci-image)
+        [
+          { impure = true; image.aliases = [ "latest" ]; }
+          { image.aliases = [ "latest" ]; }
+          # Something has to move.
+          { impure = true; image = { }; }
+          # An impure declaration never moves an alias that follows part of the version.
+          { impure = true; image.aliases = [ "latest" "{major}" ]; }
+          { impure = true; image = { tags = [ "{version}" ]; aliases = [ "{major}.{minor}" ]; }; }
+        ];
+      expected = [ true false false false false ];
+    };
+
+    "test OCI tags and aliases may use variables" = {
+      expr = map
+        (oci: succeeds (mkRelease {
+          sourceRoot = fixtureRoot;
+          versionFiles.cargo.example.cargoToml = cargoToml;
+          publishers.oci-image.default = imagePublisher // oci;
+        }).publishers.oci-image)
+        [
+          { aliases = [ "pr{var.pr}" ]; }
+          { tags = [ "{version}-{var.flavor}" ]; }
+          { aliases = [ "pr{var.p.r}" ]; }
+          { aliases = [ "pr{var.}" ]; }
+        ];
+      expected = [ true true false false ];
+    };
+
+    "test npm aliases of an impure declaration follow no part of the version" = {
+      expr = map
+        (aliases: succeeds (mkRelease {
+          sourceRoot = fixtureRoot;
+          versionFiles.cargo.example.cargoToml = cargoToml;
+          impure = true;
+          publishers.npm.default = npmPublisher // {
+            tag = "pr";
+            inherit aliases;
+          };
+        }).publishers.npm)
+        [
+          [ "pr{var.pr}" ]
+          [ "release-{major}" ]
+        ];
+      expected = [ true false ];
+    };
+
+    # The profiles of the guide "Impure publication", with fixtures for the flake's packages.
+    "test the impure publication guide recipes evaluate" = {
+      expr =
+        let
+          release = {
+            sourceRoot = fixtureRoot;
+            versionFiles.cargo.example.cargoToml = cargoToml;
+            analyzer.gitmoji.enable = true;
+            publishers.github-release.default.repository = "owner/project";
+            publishers.oci-image.app = {
+              repository = "ghcr.io/owner/project";
+              platforms."linux/amd64" = image;
+              aliases = [ "latest" "{major}" ];
+              username.env = "GITHUB_ACTOR";
+              password.env = "GITHUB_TOKEN";
+            };
+          };
+          # The pull-request example assumes that the release also publishes a Python package.
+          python.publishers.python.lib = pythonPublisher;
+          pr = mkBareRelease ({ lib, ... }: {
+            imports = [ release python ];
+            impure = true;
+            publishers.github-release.default.enable = false;
+            publishers.oci-image.app.aliases = lib.mkForce [ "pr{var.pr}" ];
+          });
+          snapshot = mkBareRelease ({ lib, ... }: {
+            imports = [ release ];
+            impure = true;
+            publishers.github-release.default.enable = false;
+            publishers.oci-image.app.aliases = lib.mkForce [ "snapshot-{var.channel}" ];
+          });
+          main = mkBareRelease {
+            sourceRoot = fixtureRoot;
+            versionFiles.cargo.example.cargoToml = cargoToml;
+            analyzer.gitmoji.enable = true;
+            impure = true;
+            publishers.oci-image.app = {
+              repository = "ghcr.io/owner/project";
+              platforms."linux/amd64" = image;
+              tags = [ ];
+              aliases = [ "latest" ];
+              username.env = "GITHUB_ACTOR";
+              password.env = "GITHUB_TOKEN";
+            };
+          };
+          publishers = declaration: lib.mapAttrs (_type: builtins.attrNames) declaration.publishers;
+        in
+        {
+          release = succeeds (mkBareRelease release);
+          pr = {
+            inherit (pr) impure;
+            publishers = publishers pr;
+            aliases = pr.publishers.oci-image.app.aliases;
+          };
+          snapshot = {
+            aliases = snapshot.publishers.oci-image.app.aliases;
+            publishers = publishers snapshot;
+          };
+          main = { inherit (main) impure; tags = main.publishers.oci-image.app.tags; };
+        };
+      expected = {
+        release = true;
+        pr = {
+          impure = true;
+          publishers = { cargo = [ ]; github-release = [ ]; npm = [ ]; oci-helm = [ ]; oci-image = [ "app" ]; python = [ "lib" ]; };
+          aliases = [ "pr{var.pr}" ];
+        };
+        snapshot = {
+          aliases = [ "snapshot-{var.channel}" ];
+          publishers = { cargo = [ ]; github-release = [ ]; npm = [ ]; oci-helm = [ ]; oci-image = [ "app" ]; python = [ ]; };
+        };
+        main = { impure = true; tags = [ ]; };
+      };
     };
 
     "test Presswerk self release uses the current schema" = {

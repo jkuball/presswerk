@@ -99,6 +99,16 @@ Registry. Secrets never enter the declaration or Nix store and are never printed
 previous release. With `public = true;`, that check reads anonymously with pull access only and
 never reads the credential variables.
 
+## Impure publication
+
+[`presswerk publish --impure`](/guide/impure-publication/) pushes the chart under the pre-release
+version of the run, like a release.
+
+- **Placeholders:** none of its options take `{var.<key>}`.
+- **Artifacts:** `--artifact oci-helm.<name>=<path>` takes one packaged chart (`.tgz`). Presswerk
+  reads its version from `version` in its top-level `Chart.yaml`, which also names the version of
+  the run when `--version` is not given.
+
 ## Options
 
 <!-- reference:options -->

@@ -1,5 +1,29 @@
 # Changelog
 
+## [Unreleased]
+
+- ✨ Version files now take `spelling = "pep440"`, which writes and reads versions such as
+  `1.4.0rc1` for Python packaging.
+- ✨ Python publishers now publish `alpha`, `beta`, and `rc` pre-releases in their PEP 440
+  spelling, such as `1.4.0rc1`, and fail for any other pre-release.
+- ✨ npm publishers no longer need a `tag`: without one, final versions take `latest` and
+  pre-releases their first identifier, such as `rc`, and a pre-release never takes `latest`.
+- ✨ `prepare --pre rc` prepares pre-releases such as `1.4.0-rc.1`, and `prepare` without `--pre`
+  promotes the series to a final release whose notes cover the whole series.
+- ✨ `plan --pre` shows the pre-release that `prepare --pre` would commit.
+- ✨ `presswerk version describe` describes a commit as a SemVer or PEP 440 version that sorts
+  above the last release, for builds of other commits that want to order their artifacts.
+- ✨ `publish --impure` publishes a build that is no release without a tag, under a pre-release
+  version that no release can take, from the profile that `--profile` names, with `--artifact`,
+  `--var`, and `--version`.
+- ✨ Under `publish --impure`, aliases move to the pre-release, still only forward, and may use
+  `{var.<key>}` placeholders.
+- ✨ `impure = true` marks a declaration as only for `publish --impure`, and only such a declaration
+  may have an OCI image publisher without tags that moves nothing but its aliases.
+- ✨ Every publisher has an `enable` option, so a profile can leave out a publisher it imports.
+- 📝 A guide shows impure publication with profiles, with examples for pull-request builds and a
+  repository that only publishes its main branch.
+
 ## [0.23.2] - 2026-11-25
 
 - 📝 Every release in the changelog starts with hand-written highlights and folds its commits
