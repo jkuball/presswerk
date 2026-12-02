@@ -150,9 +150,10 @@ file, and editing or deleting the badge never blocks a release.
 ## Spelling
 
 A [TOML, JSON](#toml-and-json), [plain](#plain), or [regex](#regex) file spells the version in
-SemVer, such as `1.4.0-rc.1`, unless its `spelling` says otherwise. Python packaging needs the
-[PEP 440](https://peps.python.org/pep-0440/) spelling, such as `1.4.0rc1`, so declare it for
-`pyproject.toml` and for any other file that a Python build reads:
+SemVer, such as `1.4.0-rc.1`, unless its `spelling` says otherwise. For `pyproject.toml` and any
+other file that a Python build reads, the [PEP 440](https://peps.python.org/pep-0440/) spelling,
+such as `1.4.0rc1`, is recommended, for the reasons under
+[PEP 440 for Python files](#pep-440-for-python-files):
 
 ```nix presswerk-module
 versionFiles.toml.pyproject = {
@@ -179,6 +180,25 @@ the flake and the CLI refuse other forms that PEP 440 would normalize, such as `
 The flake and the CLI read the spelling back through the same table, `1.4.0rc1` as `1.4.0-rc.1`,
 and compare it with the other version files like any version. `plan` and `prepare` show each
 file's versions in its spelling, such as `pyproject.toml  1.3.0 -> 1.4.0rc1`.
+
+### PEP 440 for Python files
+
+The PEP 440 spelling is recommended for Python files, not required. The build backends
+hatchling, poetry-core, setuptools, flit, and pdm-backend accept `1.4.0-rc.1` in `pyproject.toml`
+and normalize it to `1.4.0rc1`, silently except for flit, which warns. The
+[Python publisher](/reference/publishers/python/) compares versions by PEP 440 and accepts the
+built distributions either way. A SemVer spelling there is therefore no bug, but the
+PEP 440 spelling avoids three problems:
+
+- The file holds the same version as the built distributions and PyPI. The
+  [`pyproject.toml` specification](https://packaging.python.org/en/latest/specifications/pyproject-toml/)
+  says that users should prefer to specify already-normalized versions.
+- `uv version 1.4.0rc1` and `uv version --bump` rewrite `pyproject.toml` in the normalized form, so
+  a SemVer spelling leads to churn and to files that mix both spellings.
+- SemVer labels outside the alpha, beta, and rc pre-releases change their meaning or order under
+  [PEP 440 normalization](https://packaging.python.org/en/latest/specifications/version-specifiers/),
+  or are invalid. A file spelled in SemVer passes such a version, such as a hand-made
+  `1.4.0-dev.1`, on to the build, while the `"pep440"` spelling makes `prepare` fail first.
 
 ## Other formats
 
