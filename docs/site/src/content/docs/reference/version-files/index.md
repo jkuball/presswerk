@@ -183,9 +183,9 @@ file's versions in its spelling, such as `pyproject.toml  1.3.0 -> 1.4.0rc1`.
 
 ### PEP 440 for Python files
 
-The PEP 440 spelling is recommended for Python files, not required. Python build backends accept
-`1.4.0-rc.1` in `pyproject.toml` and normalize it to `1.4.0rc1`, silently except for flit, which
-warns. The [Python publisher](/reference/publishers/python/) compares versions by PEP 440 and
+The PEP 440 spelling is recommended for Python files, not required. The build backends
+hatchling, poetry-core, setuptools, flit, and pdm-backend accept `1.4.0-rc.1` in `pyproject.toml`
+and normalize it to `1.4.0rc1`, silently except for flit, which warns. The [Python publisher](/reference/publishers/python/) compares versions by PEP 440 and
 accepts the built distributions either way. A SemVer spelling there is therefore no bug, but the
 PEP 440 spelling avoids three problems:
 
@@ -209,10 +209,6 @@ in SemVer:
 | `1.4.0-dev.1` | `1.4.0.dev1` | Sorts before `1.4.0a1`, while SemVer sorts it after `1.4.0-beta.1` |
 | `1.4.0-pre.1`, `1.4.0-preview.1`, `1.4.0-c.1` | `1.4.0rc1` | The same version as `1.4.0-rc.1` |
 | `1.4.0-canary.1`, `1.4.0-nightly.1`, `1.4.0-SNAPSHOT`, `1.4.0-rc.1.2` | none | Invalid; the build fails |
-
-None of the build backends hatchling, poetry-core, setuptools, flit, and pdm-backend refuses the
-SemVer spelling in `pyproject.toml`. PyPI refuses an sdist whose filename does not carry the normalized version,
-but build backends always name it that way.
 
 ## Other formats
 
