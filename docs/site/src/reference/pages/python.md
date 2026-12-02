@@ -111,7 +111,11 @@ commit, `1.3.0.dev1795962612001194684`. A pre-release outside the table, such as
 local versions.
 
 Keep the version in `pyproject.toml` among the release's
-[version files](/reference/version-files/), spelled in PEP 440:
+[version files](/reference/version-files/). The PEP 440 spelling is recommended there, not
+required: builds normalize `1.4.0-rc.1` to `1.4.0rc1`, so Presswerk accepts their distributions
+either way, but with the PEP 440 spelling the file holds the version that the distributions and
+PyPI carry, and `uv version` keeps its spelling.
+[PEP 440 for Python files](/reference/version-files/#pep-440-for-python-files) explains why:
 
 ```nix presswerk-module
 {

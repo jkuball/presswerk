@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- 📝 The docs say why the PEP 440 spelling is recommended for Python version files.
+
 ## [0.24.1] - 2026-12-02
 
 - 🐛 `plan` and `prepare` show each version file's versions in the file's spelling, such as
