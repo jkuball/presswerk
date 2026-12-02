@@ -74,7 +74,9 @@ version with `latest`, as the npm client does, and a pre-release with its first 
 identifier: `1.4.0-rc.1` with `rc`, `1.4.0-beta.2` with `beta`, and `1.4.0-alpha.1` with `alpha`.
 A declared `tag` is used for every version instead. The tag is set together with the upload and
 never moved afterwards: a rerun for a version that already exists does not touch it, and a tag that has
-since moved to another version is not a conflict.
+since moved to another version is not a conflict. `publish` reports the tag on a line of its own,
+such as `@scope/pkg@rc`, with any placeholder resolved; on a rerun, a tag that points elsewhere now
+is reported as `kept`.
 
 `aliases` are dist-tags that follow the release line, such as `latest` or `release-{major}`. They
 are templates like the [OCI image aliases](/reference/publishers/oci-image/#tags-and-aliases):

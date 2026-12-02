@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- 🐛 `publish` names the dist-tag an npm upload sets, such as `@scope/pkg@pr-217`, with its
+  placeholders resolved, also in the summary of a rerun.
+
 ## [0.24.2] - 2026-12-02
 
 - 📝 The docs say why the PEP 440 spelling is recommended for Python version files.
