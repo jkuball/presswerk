@@ -176,13 +176,16 @@ throwaway dist-tag `presswerk-upload` instead, then Presswerk reads `tag` throug
 and moves it only to a higher version, and removes `presswerk-upload` again. An older build that
 finishes after a newer one leaves `tag` at the newer build and reports it as `kept`. A
 `presswerk-upload` that a crashed run left behind goes with the next run. `presswerk-upload` is
-reserved, so neither `tag` nor an alias may use it.
+reserved, so neither `tag` nor an alias may use it. A package that already has a dist-tag of that
+name, set by hand or another tool, loses it to the first impure run: rename it before you upgrade.
 
 A narrow race remains: two runs can both read `tag` before either writes it, and the later write
 wins, since the dist-tag API has no conditional write. Give the builds that
-share a dist-tag one concurrency group in CI to close it. A registry without the dist-tag API sets
-`tag` with the upload, as a release does, so the last upload wins; `publish` notes that in its
-log.
+share a dist-tag one concurrency group in CI to close it. When the dist-tag API answers 404, 405,
+or 501, the upload carries `tag`, as a release does, so the last upload wins, and `publish` notes
+that in its log. That is the case for a registry without the API, and also for the first upload of
+a package, since registries such as Verdaccio and Google Artifact Registry answer 404 for the
+dist-tags of a package that does not exist yet.
 
 - **Placeholders:** `tag` and `aliases` may use `{var.<key>}`, such as `tag = "snapshot-{var.channel}"`.
 - **Artifacts:** `--artifact npm.<name>=<path>` takes one package tarball (`.tgz`). Presswerk reads

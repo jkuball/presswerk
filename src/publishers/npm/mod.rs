@@ -1312,7 +1312,7 @@ impl NpmPublisher {
                 ctx.warn(
                     WarningLevel::Note,
                     format!(
-                        "{} has no dist-tag API ({answer}), so {name}@{tag} is set with the upload and the last upload wins, not the newest",
+                        "{} offers no dist-tags for {name} ({answer}), as for a package's first upload or a registry without the dist-tag API, so {name}@{tag} is set with the upload and the last upload wins, not the newest",
                         self.declaration.registry
                     ),
                 );
