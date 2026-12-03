@@ -27,7 +27,7 @@
       spellingOption = mkOption {
         type = types.enum [ "semver" "pep440" ];
         default = "semver";
-        description = "How the file spells the version: `semver` writes it as it is, such as `1.2.3-rc.1`; `pep440` writes the PEP 440 spelling for Python packaging, such as `1.2.3rc1`. PEP 440 spells only releases and the pre-releases `alpha.N`, `beta.N`, and `rc.N`; prepare fails for any other version.";
+        description = "How the file spells the version: `semver` writes it as it is, such as `1.2.3-rc.1`; `pep440` writes the PEP 440 spelling for Python packaging, such as `1.2.3rc1`. PEP 440 spells only releases and the pre-releases `alpha.N`, `beta.N`, and `rc.N`; prepare fails for any other version. `prepare --impure` writes a development release such as `1.2.3.dev5` instead, and a file that holds one does not define `version`.";
       };
       # The SemVer version that a version file spelled in PEP 440 carries, as the CLI reads it: the
       # normalized spelling of a release or of an `a`, `b`, or `rc` pre-release.
