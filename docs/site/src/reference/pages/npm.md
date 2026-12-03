@@ -72,8 +72,9 @@ always the release version:
 Every npm publish sends one dist-tag with the version. Without `tag`, Presswerk uploads a final
 version with `latest`, as the npm client does, and a pre-release with its first pre-release
 identifier: `1.4.0-rc.1` with `rc`, `1.4.0-beta.2` with `beta`, and `1.4.0-alpha.1` with `alpha`.
-A declared `tag` is used for every version instead. The tag is set together with the upload and
-never moved afterwards: a rerun for a version that already exists does not touch it, and a tag that has
+A declared `tag` is used for every version instead. Outside
+[`publish --impure`](#impure-publication), the tag is set together with the upload and never moved
+afterwards: a rerun for a version that already exists does not touch it, and a tag that has
 since moved to another version is not a conflict. `publish` reports the tag on a line of its own,
 such as `@scope/pkg@rc`, with any placeholder resolved; on a rerun, a tag that points elsewhere now
 is reported as `kept`.
@@ -171,10 +172,22 @@ warning. Leave `tag` unset and declare no aliases there.
 
 Under [`presswerk publish --impure`](/guide/impure-publication/), a pre-release moves the aliases
 of its profile, only forward, like a release does. An alias that uses `{major}`, `{minor}`, or
-`{patch}` fails the run. The dist-tag of the upload itself is different: npm sets it with every
-upload, so it is last writer wins, and an older build that finishes after a newer one moves it
-back. Give the builds that share a dist-tag one concurrency group in CI, so that they never upload
-at the same time.
+`{patch}` fails the run. `tag` is treated like an alias there: the upload carries the throwaway
+dist-tag `presswerk-upload` instead, and Presswerk then moves `tag` only forward, as it does the
+aliases, reading it through the dist-tag API right before it writes it, and removes
+`presswerk-upload` again. An older build that
+finishes after a newer one leaves `tag` at the newer build and reports it as `kept`. A
+`presswerk-upload` that a crashed run left behind goes with the next run. `presswerk-upload` is
+reserved, so neither `tag` nor an alias may use it. A package that already has a dist-tag of that
+name, set by hand or another tool, loses it to the first impure run: rename it before you upgrade.
+
+A narrow race remains: two runs can both read `tag` before either writes it, and the later write
+wins, since the dist-tag API has no conditional write. Give the builds that
+share a dist-tag one concurrency group in CI to close it. When the dist-tag API answers 404, 405,
+or 501, the upload carries `tag`, as a release does, so the last upload wins, and `publish` notes
+that in its log. That is the case for a registry without the API, and also for the first upload of
+a package, since registries such as Verdaccio and Google Artifact Registry answer 404 for the
+dist-tags of a package that does not exist yet.
 
 - **Placeholders:** `tag` and `aliases` may use `{var.<key>}`, such as `tag = "snapshot-{var.channel}"`.
 - **Artifacts:** `--artifact npm.<name>=<path>` takes one package tarball (`.tgz`). Presswerk reads
