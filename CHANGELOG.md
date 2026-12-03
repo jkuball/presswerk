@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.26.0] - 2026-12-03
 
 - ✨ `prepare --impure --version <version>` writes the version files of a profile into a local
   commit that `publish --impure` publishes without `--version`.
@@ -10,6 +10,22 @@
   with.
 - 🐛 `prepare` now refuses to write a version file through a symbolic link or over a local file
   that the commit does not hold, such as an ignored badge.
+
+<details>
+<summary>Commits (10)</summary>
+
+- 💥 (impure): Fail publish --impure when a version file lacks the version
+- ✨ Prepare a local commit with a given version for publish --impure
+- ✨ (nix): Let PEP 440 development versions skip the version merge
+- 🐛 Refuse to write version files through links or over untracked files
+- 🐛 Explain a missing Git identity when prepare commits
+- 📝 (nix): Name the commands that refuse an impure declaration
+- 📝 (nix): Say that prepare --impure also accepts an impure declaration
+- 📝 Say "now" in changelog lines that change existing behavior
+- ♻️ Let version files write and read a version as spelled text
+- ✅ (nix): Test PEP 440 development versions and describe them for spelling
+
+</details>
 
 ## [0.25.0] - 2026-12-03
 
