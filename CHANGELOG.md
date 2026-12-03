@@ -1,11 +1,22 @@
 # Changelog
 
-## [Unreleased]
+## [0.25.0] - 2026-12-03
 
 - ✨ Under `publish --impure`, an npm upload carries a throwaway dist-tag and Presswerk then moves
   the declared tag through the dist-tag API only to a higher version, so an older build that
   finishes last leaves a newer build's tag, except in a narrow race between reading and writing it
   and on registries without that API, where the last upload still wins.
+
+<details>
+<summary>Commits (5)</summary>
+
+- ✨ (npm): Move the upload tag only forward under publish --impure
+- 🐛 (npm): Refuse a derived presswerk-upload tag in the check before publishing
+- 🐛 (npm): Repair leftover upload tags and fail on unreadable dist-tags under --impure
+- 📝 (npm): Say that publish --impure treats the upload tag like an alias
+- 📝 (npm): Explain the first-upload fallback and the reserved presswerk-upload tag
+
+</details>
 
 ## [0.24.4] - 2026-12-02
 
