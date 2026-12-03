@@ -27,7 +27,7 @@
       spellingOption = mkOption {
         type = types.enum [ "semver" "pep440" ];
         default = "semver";
-        description = "How the file spells the version: `semver` writes it as it is, such as `1.2.3-rc.1`; `pep440` writes the PEP 440 spelling for Python packaging, such as `1.2.3rc1`. PEP 440 spells only releases and the pre-releases `alpha.N`, `beta.N`, and `rc.N`; prepare fails for any other version.";
+        description = "How the file spells the version: `semver` writes it as it is, such as `1.2.3-rc.1`; `pep440` writes the PEP 440 spelling for Python packaging, such as `1.2.3rc1`. PEP 440 spells only releases and the pre-releases `alpha.N`, `beta.N`, and `rc.N`; prepare fails for any other version. `prepare --impure` writes a development release such as `1.2.3.dev5` instead, and a file that holds one does not define `version`.";
       };
       # The SemVer version that a version file spelled in PEP 440 carries, as the CLI reads it: the
       # normalized spelling of a release or of an `a`, `b`, or `rc` pre-release.
@@ -42,6 +42,12 @@
           throw "${file} contains ${builtins.toJSON spelled}, which is not the normalized PEP 440 spelling of a release or of an a, b, or rc pre-release"
         else if builtins.elemAt parts 3 == null then release
         else "${release}-${identifier}.${builtins.elemAt parts 5}";
+      # Whether a version file spelled in PEP 440 holds the normalized development release of a
+      # final release, such as `1.4.1.dev5`, which only `prepare --impure` writes. The CLI checks
+      # its number; such a file defines no version.
+      isPep440Development = file:
+        file.spelling == "pep440" && builtins.isString file.value
+        && builtins.match "(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.dev(0|[1-9][0-9]*)" file.value != null;
       readSource = path: builtins.readFile (config.sourceRoot + "/${path}");
       # The version files that the flake reads, with the version as each file spells it.
       readVersionFiles =
@@ -501,7 +507,7 @@
         impure = mkOption {
           type = types.bool;
           default = false;
-          description = "Whether the declaration is only for `presswerk publish --impure`, such as a profile for the builds of pull requests. Every other command, `plan` and `prepare` included, refuses it, so it can never produce a release. Only such a declaration may have an OCI image publisher without tags, which moves nothing but its aliases.";
+          description = "Whether the declaration is only for `presswerk prepare --impure` and `presswerk publish --impure`, such as a profile for the builds of pull requests. `plan`, `prepare`, and `publish` without `--impure` refuse it, so it can never produce a release. Only such a declaration may have an OCI image publisher without tags, which moves nothing but its aliases.";
         };
 
         stable = mkOption {
@@ -801,13 +807,22 @@
         ];
 
         # Every file defines the version in SemVer; a file spelled in PEP 440 decodes its
-        # spelling first, which the strict table makes unambiguous.
-        version = lib.mkMerge (map
-          (file: lib.mkDefinition {
-            inherit (file) file;
-            value = if file.spelling == "pep440" then pep440ToSemver file.file file.value else file.value;
-          })
-          readVersionFiles);
+        # spelling first, which the strict table makes unambiguous. A PEP 440 development release
+        # defines nothing. When it leaves no definition, a fallback below every other definition
+        # explains why instead of the generic error for an undefined option.
+        version =
+          let
+            developmentFiles = builtins.filter isPep440Development readVersionFiles;
+            definingFiles = builtins.filter (file: !(isPep440Development file)) readVersionFiles;
+          in
+          lib.mkMerge (map
+            (file: lib.mkDefinition {
+              inherit (file) file;
+              value = if file.spelling == "pep440" then pep440ToSemver file.file file.value else file.value;
+            })
+            definingFiles
+          ++ lib.optional (definingFiles == [ ] && developmentFiles != [ ]) (lib.mkOptionDefault
+            (throw "${lib.concatMapStringsSep ", " (file: file.file) developmentFiles} carry PEP 440 development versions, which only `prepare --impure` writes; a declaration needs at least one version file in SemVer spelling")));
       };
     };
 }

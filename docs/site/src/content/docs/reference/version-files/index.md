@@ -177,6 +177,11 @@ metadata, instead of guessing a spelling, so two SemVer versions never share one
 the flake and the CLI refuse other forms that PEP 440 would normalize, such as `1.4.0-rc.1` or
 `1.4.0.0`.
 
+[`prepare --impure`](/guide/impure-publication/#version-files) writes a development release
+instead, the spelling of `version describe --format pep440`, such as
+`1.4.1.dev1796304193001194684`. A file that holds one defines no version in the flake, so the
+declaration needs another version file in SemVer spelling.
+
 The flake and the CLI read the spelling back through the same table, `1.4.0rc1` as `1.4.0-rc.1`,
 and compare it with the other version files like any version. `plan` and `prepare` show each
 file's versions in its spelling, such as `pyproject.toml  1.3.0 -> 1.4.0rc1`.

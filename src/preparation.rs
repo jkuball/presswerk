@@ -2,7 +2,9 @@ use crate::analysis::{
     Analysis, Analyzer, Bump, CommitRange, render_release_notes, template_uses_unreleased,
 };
 use crate::declaration::{Publishers, ReleaseDeclaration, Tag};
-use crate::evaluation::{EvaluatedReleaseDeclaration, evaluate_release_declaration};
+use crate::evaluation::{
+    EvaluatedReleaseDeclaration, EvaluationError, evaluate_release_declaration,
+};
 use crate::prerelease::{PreReleaseIdentifier, next_release_version};
 use crate::publication::{
     Release, VerifiedPredecessor, final_base, short_oid, verify_head_predecessor,
@@ -124,7 +126,8 @@ fn build_head_plan(
     pre: Option<PreReleaseIdentifier>,
     refuse_pending_base: bool,
 ) -> Result<ReleasePlan> {
-    let evaluated = evaluate_release_declaration(repository_path, "HEAD")?;
+    let head = pin_unmarked_commit(repository_path, "HEAD")?;
+    let evaluated = evaluate_release_declaration(repository_path, &head.to_string())?;
     // Read the secrets first, so that nothing printed from here on can show one.
     let secrets = crate::publishers::shared::secrets::Secrets::resolve(
         evaluated.declaration.publishers.secrets(),
@@ -467,43 +470,22 @@ pub fn build_release_plan_with_pre(
     let mut release_files = Vec::new();
 
     if let Some(next_version) = &next_version {
-        let mut written_files: Vec<(&str, String)> = Vec::new();
+        // `ensure_version_files_match` has checked that every file carries the declared version.
         for writer in &writers {
-            let (contents, current) = if writer.reads_version() {
-                let contents = read_required_text(&repository, &tree, writer.path())?;
-                let current = writer.read_version(&contents)?;
-                (contents, current)
-            } else {
-                let contents = read_optional_text(&repository, &tree, writer.path())?;
-                (contents.unwrap_or_default(), declaration.version.clone())
-            };
-            // Several selectors may write one file, such as both versions in package-lock.json;
-            // each later writer edits what the earlier ones wrote.
-            let earlier = written_files
-                .iter_mut()
-                .find(|(path, _): &&mut (&str, String)| *path == writer.path());
-            let written = writer.write_version(
-                earlier.as_ref().map_or(&contents, |(_, written)| written),
-                next_version,
-            )?;
             version_files.push(VersionFileChange {
                 path: writer.path().into(),
-                current_spelled: writer.spell(&current)?,
+                current_spelled: writer.spell(&declaration.version)?,
                 next_spelled: writer.spell(next_version)?,
-                current,
+                current: declaration.version.clone(),
                 next: next_version.clone(),
             });
-            match earlier {
-                Some((_, contents)) => *contents = written,
-                None => written_files.push((writer.path(), written)),
-            }
         }
-
-        release_files.extend(
-            written_files
-                .into_iter()
-                .map(|(path, contents)| ReleaseFile::new(path, contents)),
-        );
+        release_files.extend(write_version_files(
+            &repository,
+            &tree,
+            &writers,
+            |writer| Ok(writer.spell(next_version)?),
+        )?);
 
         let changelog = crate::changelog::insert_version_section(
             changelog.as_deref(),
@@ -562,6 +544,64 @@ pub fn build_release_plan_with_pre(
     })
 }
 
+/// The contents of every version file of `tree` after `writers` wrote the version that `spelled`
+/// gives for each, in the order the files are first declared. A file that carries the version must
+/// exist; one that is only written, such as a badge, may be missing.
+pub(crate) fn write_version_files(
+    repository: &Repository,
+    tree: &git2::Tree<'_>,
+    writers: &[Box<dyn VersionFileWriter + '_>],
+    mut spelled: impl FnMut(&dyn VersionFileWriter) -> Result<String>,
+) -> Result<Vec<ReleaseFile>> {
+    let mut written_files: Vec<(&str, String)> = Vec::new();
+    for writer in writers {
+        let contents = if writer.reads_version() {
+            read_required_text(repository, tree, writer.path())?
+        } else {
+            read_optional_text(repository, tree, writer.path())?.unwrap_or_default()
+        };
+        // Several selectors may write one file, such as both versions in package-lock.json;
+        // each later writer edits what the earlier ones wrote.
+        let earlier = written_files
+            .iter_mut()
+            .find(|(path, _): &&mut (&str, String)| *path == writer.path());
+        let written = writer.write_spelled(
+            earlier.as_ref().map_or(&contents, |(_, written)| written),
+            &spelled(writer.as_ref())?,
+        )?;
+        match earlier {
+            Some((_, contents)) => *contents = written,
+            None => written_files.push((writer.path(), written)),
+        }
+    }
+    Ok(written_files
+        .into_iter()
+        .map(|(path, contents)| ReleaseFile::new(path, contents))
+        .collect())
+}
+
+/// Resolves `revision` once and refuses a commit made by `prepare --impure`, which only
+/// `publish --impure` takes: it carries a version that is no release, so planning, preparing, or
+/// publishing a release on it would build on that version. Only the commit itself counts, not its
+/// history. The caller evaluates the returned commit, never `revision` again, so the commit checked
+/// is the commit used even if `revision` moves meanwhile. A revision that names no commit fails
+/// here, with the error the evaluation would give.
+pub fn pin_unmarked_commit(repository_path: impl AsRef<Path>, revision: &str) -> Result<Oid> {
+    let repository = Repository::open(repository_path).map_err(EvaluationError::Git)?;
+    let commit = repository
+        .revparse_single(revision)
+        .and_then(|object| object.peel_to_commit())
+        .map_err(EvaluationError::Git)?;
+    if let Some(version) = crate::release_commit::impure_version_of(&commit)? {
+        bail!(
+            "{revision} ({}) is a local commit of `prepare --impure` for version {version} (trailer {}), which only `publish --impure` takes; check out a branch again, such as with `git switch -`",
+            short_oid(commit.id()),
+            crate::release_commit::IMPURE_TRAILER
+        );
+    }
+    Ok(commit.id())
+}
+
 /// Create the release commit of the plan, or return `None` if there is nothing to prepare, such as
 /// when `HEAD` is itself a pending release.
 pub fn prepare_release(plan: &ReleasePlan) -> Result<Option<Oid>> {
@@ -583,6 +623,16 @@ pub fn prepare_release(plan: &ReleasePlan) -> Result<Option<Oid>> {
             changed.join(", ")
         );
     }
+    let tree = repository
+        .find_commit(plan.commit)
+        .and_then(|commit| commit.tree())
+        .context("could not read the tree of HEAD")?;
+    refuse_unsafe_destinations(
+        &repository,
+        &tree,
+        &plan.release_files,
+        "the release commit",
+    )?;
     let head = repository.head().context("could not read HEAD")?;
     let actual = head
         .peel_to_commit()
@@ -617,7 +667,7 @@ fn pending_refusal(pending: &VerifiedPredecessor) -> anyhow::Error {
     )
 }
 
-fn locally_changed_release_files(
+pub(crate) fn locally_changed_release_files(
     repository: &Repository,
     files: &[ReleaseFile],
 ) -> Result<Vec<String>> {
@@ -638,9 +688,99 @@ fn locally_changed_release_files(
         .collect()
 }
 
+/// Fails if writing `files` into the working tree after the commit could change anything but
+/// them: a file that `tree` holds as a symbolic link, which the write would follow; a local file
+/// at a path `tree` does not hold, such as an ignored badge, which no status reports; a local file
+/// with other hard links, which the write would change as well; and a local parent directory that
+/// is a symbolic link or no directory. A path it cannot inspect stops the run. Checked before any commit or ref is
+/// written, together with [`locally_changed_release_files`].
+pub(crate) fn refuse_unsafe_destinations(
+    repository: &Repository,
+    tree: &git2::Tree<'_>,
+    files: &[ReleaseFile],
+    commit: &str,
+) -> Result<()> {
+    let mut refused = Vec::new();
+    for file in files {
+        let path = file.path.display();
+        let entry = match tree.get_path(&file.path) {
+            Ok(entry) => Some(entry),
+            Err(error) if error.code() == ErrorCode::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        if entry
+            .as_ref()
+            .is_some_and(|entry| entry.filemode() == i32::from(git2::FileMode::Link))
+        {
+            refused.push(format!("{path} is a symbolic link in the commit"));
+            continue;
+        }
+        let Some(workdir) = repository.workdir() else {
+            continue;
+        };
+        let mut parent = workdir.to_path_buf();
+        let mut components = file.path.components().peekable();
+        let mut blocked = false;
+        while let Some(component) = components.next() {
+            parent.push(component);
+            let last = components.peek().is_none();
+            let metadata = match fs::symlink_metadata(&parent) {
+                Ok(metadata) => metadata,
+                // Nothing below a missing directory exists either.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!(
+                            "could not check {} before writing {path}",
+                            parent.strip_prefix(workdir).unwrap_or(&parent).display()
+                        )
+                    });
+                }
+            };
+            let kind = metadata.file_type();
+            if kind.is_symlink() {
+                refused.push(format!(
+                    "{} is a local symbolic link",
+                    parent.strip_prefix(workdir).unwrap_or(&parent).display()
+                ));
+                blocked = true;
+            } else if !last && !kind.is_dir() {
+                refused.push(format!(
+                    "{} is no directory",
+                    parent.strip_prefix(workdir).unwrap_or(&parent).display()
+                ));
+                blocked = true;
+            } else if last && !kind.is_file() {
+                refused.push(format!("{path} is no regular file"));
+                blocked = true;
+            } else if last && entry.is_none() {
+                refused.push(format!("{path} exists locally but not in the commit"));
+                blocked = true;
+            } else if last && std::os::unix::fs::MetadataExt::nlink(&metadata) > 1 {
+                // Writing it in place would change every other name of the same file, too.
+                refused.push(format!("{path} has other hard links"));
+                blocked = true;
+            }
+            if blocked {
+                break;
+            }
+        }
+    }
+    if !refused.is_empty() {
+        bail!(
+            "{commit} would overwrite local files: {}; move them away first",
+            refused.join(", ")
+        );
+    }
+    Ok(())
+}
+
 // The release commit is created from Git objects, so the files it changed are written to the index
 // and working tree afterwards. Their local state was checked to be clean before.
-fn check_out_release_files(repository: &Repository, files: &[ReleaseFile]) -> Result<()> {
+pub(crate) fn check_out_release_files(
+    repository: &Repository,
+    files: &[ReleaseFile],
+) -> Result<()> {
     let Some(workdir) = repository.workdir() else {
         return Ok(());
     };
@@ -880,9 +1020,9 @@ fn read_version(
 }
 
 /// The files of the candidate commit, for version files that read beyond their own file.
-struct GitSourceTree<'a> {
-    repository: &'a Repository,
-    tree: &'a git2::Tree<'a>,
+pub(crate) struct GitSourceTree<'a> {
+    pub(crate) repository: &'a Repository,
+    pub(crate) tree: &'a git2::Tree<'a>,
 }
 
 impl SourceTree for GitSourceTree<'_> {
@@ -911,7 +1051,7 @@ impl SourceTree for GitSourceTree<'_> {
     }
 }
 
-fn read_required_text(
+pub(crate) fn read_required_text(
     repository: &Repository,
     tree: &git2::Tree<'_>,
     path: &str,
@@ -920,7 +1060,7 @@ fn read_required_text(
         .with_context(|| format!("commit does not contain required file {path}"))
 }
 
-fn read_optional_text(
+pub(crate) fn read_optional_text(
     repository: &Repository,
     tree: &git2::Tree<'_>,
     path: &str,

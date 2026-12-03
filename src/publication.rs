@@ -670,7 +670,11 @@ pub fn publish_to_remote(
     fail_fast: bool,
     progress: &mut Progress<'_>,
 ) -> Result<PublishOutcome, PublicationError> {
-    let evaluated = evaluate_release_declaration(repository_path, revision)
+    // Every error is complete at its top level: an evaluation error, as the evaluation of an
+    // unresolvable revision gives it, or the refusal of an impure commit.
+    let pinned = crate::preparation::pin_unmarked_commit(repository_path, revision)
+        .map_err(|error| PublicationError::new(error.to_string()))?;
+    let evaluated = evaluate_release_declaration(repository_path, &pinned.to_string())
         .map_err(|error| PublicationError::new(error.to_string()))?;
     let commit = evaluated.commit;
     let declaration = evaluated.declaration;

@@ -22,7 +22,7 @@ pub enum Command {
         #[arg(long, value_name = "TAG=SHA")]
         trust_predecessor: Option<String>,
     },
-    /// Create a release commit from the committed HEAD tree.
+    /// Create a release commit from the committed HEAD tree, or with `--impure` a local commit for `publish --impure`.
     Prepare {
         /// Make the release a pre-release with this identifier, such as `1.4.0-rc.1`. The commits still decide which number is bumped. A series moves only forward from alpha to beta to rc; without `--pre`, `prepare` promotes a series to its final release.
         #[arg(long, value_name = "ID")]
@@ -30,6 +30,21 @@ pub enum Command {
         /// Trust one exact previous release whose declaration this CLI cannot read: one released by another tool, or with an unsupported schema version. Like the `trustedPredecessor` option; if both are given, they must name the same release.
         #[arg(long, value_name = "TAG=SHA")]
         trust_predecessor: Option<String>,
+        /// Write `--version` into the version files of a profile, each in its own spelling, and commit them on HEAD without analysis, changelog, or history, so `publish --impure HEAD` publishes a build of that commit. HEAD is detached at the commit, and no branch moves; never push it.
+        #[arg(long, conflicts_with_all = ["pre", "trust_predecessor"], requires = "version")]
+        impure: bool,
+        /// With `--impure`: the profile whose version files to write, the flake output `presswerk.<NAME>`.
+        #[arg(
+            short,
+            long,
+            value_name = "NAME",
+            default_value = "default",
+            requires = "impure"
+        )]
+        profile: String,
+        /// With `--impure`: the version to write, a SemVer pre-release such as `version describe` gives. A version file spelled in PEP 440 takes only the form `<base>-<label>.<seconds>.g<sha>`.
+        #[arg(long, value_name = "VERSION", requires = "impure")]
+        version: Option<String>,
     },
     /// Publish an exact release candidate, or with `--impure` a build that is no release.
     Publish {
@@ -60,7 +75,7 @@ pub enum Command {
         /// With `--impure`: fills the placeholder `{var.<KEY>}` in the profile's publishers. Repeatable; a placeholder without a value or a value no placeholder uses fails the run.
         #[arg(long = "var", value_name = "KEY=VALUE", requires = "impure")]
         variables: Vec<String>,
-        /// With `--impure`: the version to publish, a SemVer pre-release. Required when no artifact carries a version; otherwise every artifact must carry it.
+        /// With `--impure`: the version to publish, a SemVer pre-release. Defaults to the version of a commit made by `prepare --impure`, which it must match if given. Required when neither that commit nor an artifact carries a version; otherwise every artifact must carry it.
         #[arg(long, value_name = "VERSION", requires = "impure")]
         version: Option<String>,
     },

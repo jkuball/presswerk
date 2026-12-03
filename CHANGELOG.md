@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+- ✨ `prepare --impure --version <version>` writes the version files of a profile into a local
+  commit that `publish --impure` publishes without `--version`.
+- 💥 `publish --impure` now fails when a version file of the profile does not carry the published
+  version; run `prepare --impure` first.
+- 🐛 `prepare` now says how to set `user.name` and `user.email` when Git has no identity to commit
+  with.
+- 🐛 `prepare` now refuses to write a version file through a symbolic link or over a local file
+  that the commit does not hold, such as an ignored badge.
+
 ## [0.25.0] - 2026-12-03
 
 - ✨ Under `publish --impure`, an npm upload now carries a throwaway dist-tag and Presswerk then
