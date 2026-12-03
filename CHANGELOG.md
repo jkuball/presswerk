@@ -2,8 +2,8 @@
 
 ## [0.25.0] - 2026-12-03
 
-- ✨ Under `publish --impure`, an npm upload carries a throwaway dist-tag and Presswerk then moves
-  the declared tag through the dist-tag API only to a higher version, so an older build that
+- ✨ Under `publish --impure`, an npm upload now carries a throwaway dist-tag and Presswerk then
+  moves the declared tag through the dist-tag API only to a higher version, so an older build that
   finishes last leaves a newer build's tag, except in a narrow race between reading and writing it
   and on registries without that API, where the last upload still wins.
 
@@ -20,8 +20,8 @@
 
 ## [0.24.4] - 2026-12-02
 
-- 💄 `plan` counts the analyzed commits by bump level, marks each commit with its level, and stars
-  the commits on the highest level shown.
+- 💄 `plan` now counts the analyzed commits by bump level, marks each commit with its level, and
+  stars the commits on the highest level shown.
 
 <details>
 <summary>Commits (3)</summary>
@@ -34,7 +34,7 @@
 
 ## [0.24.3] - 2026-12-02
 
-- 🐛 `publish` names the dist-tag an npm upload sets, such as `@scope/pkg@pr-217`, with its
+- 🐛 `publish` now names the dist-tag an npm upload sets, such as `@scope/pkg@pr-217`, with its
   placeholders resolved, also in the summary of a rerun.
 
 <details>
@@ -48,11 +48,11 @@
 
 ## [0.24.2] - 2026-12-02
 
-- 📝 The docs say why the PEP 440 spelling is recommended for Python version files.
-- 📝 The npm reference shows how to publish to Google Artifact Registry and no longer says that
-  its dist-tag API may be missing: aliases work there.
-- 🐛 `publish` shows the notes and warnings a publisher reports while it runs, such as those of a
-  crates registry, instead of dropping them.
+- 📝 The docs now say why the PEP 440 spelling is recommended for Python version files.
+- 📝 The npm reference now shows how to publish to Google Artifact Registry and no longer says
+  that its dist-tag API may be missing: aliases work there.
+- 🐛 `publish` now shows the notes and warnings a publisher reports while it runs, such as those of
+  a crates registry, instead of dropping them.
 
 <details>
 <summary>Commits (9)</summary>
@@ -71,7 +71,7 @@
 
 ## [0.24.1] - 2026-12-02
 
-- 🐛 `plan` and `prepare` show each version file's versions in the file's spelling, such as
+- 🐛 `plan` and `prepare` now show each version file's versions in the file's spelling, such as
   `1.4.0rc1` for `spelling = "pep440"`, as `prepare` writes them.
 
 <details>
