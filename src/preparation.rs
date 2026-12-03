@@ -623,6 +623,16 @@ pub fn prepare_release(plan: &ReleasePlan) -> Result<Option<Oid>> {
             changed.join(", ")
         );
     }
+    let tree = repository
+        .find_commit(plan.commit)
+        .and_then(|commit| commit.tree())
+        .context("could not read the tree of HEAD")?;
+    refuse_unsafe_destinations(
+        &repository,
+        &tree,
+        &plan.release_files,
+        "the release commit",
+    )?;
     let head = repository.head().context("could not read HEAD")?;
     let actual = head
         .peel_to_commit()
@@ -676,6 +686,93 @@ pub(crate) fn locally_changed_release_files(
         .iter()
         .map(|entry| Ok(entry.path()?.to_owned()))
         .collect()
+}
+
+/// Fails if writing `files` into the working tree after the commit could change anything but
+/// them: a file that `tree` holds as a symbolic link, which the write would follow; a local file
+/// at a path `tree` does not hold, such as an ignored badge, which no status reports; a local file
+/// with other hard links, which the write would change as well; and a local parent directory that
+/// is a symbolic link or no directory. A path it cannot inspect stops the run. Checked before any commit or ref is
+/// written, together with [`locally_changed_release_files`].
+pub(crate) fn refuse_unsafe_destinations(
+    repository: &Repository,
+    tree: &git2::Tree<'_>,
+    files: &[ReleaseFile],
+    commit: &str,
+) -> Result<()> {
+    let mut refused = Vec::new();
+    for file in files {
+        let path = file.path.display();
+        let entry = match tree.get_path(&file.path) {
+            Ok(entry) => Some(entry),
+            Err(error) if error.code() == ErrorCode::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        if entry
+            .as_ref()
+            .is_some_and(|entry| entry.filemode() == i32::from(git2::FileMode::Link))
+        {
+            refused.push(format!("{path} is a symbolic link in the commit"));
+            continue;
+        }
+        let Some(workdir) = repository.workdir() else {
+            continue;
+        };
+        let mut parent = workdir.to_path_buf();
+        let mut components = file.path.components().peekable();
+        let mut blocked = false;
+        while let Some(component) = components.next() {
+            parent.push(component);
+            let last = components.peek().is_none();
+            let metadata = match fs::symlink_metadata(&parent) {
+                Ok(metadata) => metadata,
+                // Nothing below a missing directory exists either.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!(
+                            "could not check {} before writing {path}",
+                            parent.strip_prefix(workdir).unwrap_or(&parent).display()
+                        )
+                    });
+                }
+            };
+            let kind = metadata.file_type();
+            if kind.is_symlink() {
+                refused.push(format!(
+                    "{} is a local symbolic link",
+                    parent.strip_prefix(workdir).unwrap_or(&parent).display()
+                ));
+                blocked = true;
+            } else if !last && !kind.is_dir() {
+                refused.push(format!(
+                    "{} is no directory",
+                    parent.strip_prefix(workdir).unwrap_or(&parent).display()
+                ));
+                blocked = true;
+            } else if last && !kind.is_file() {
+                refused.push(format!("{path} is no regular file"));
+                blocked = true;
+            } else if last && entry.is_none() {
+                refused.push(format!("{path} exists locally but not in the commit"));
+                blocked = true;
+            } else if last && std::os::unix::fs::MetadataExt::nlink(&metadata) > 1 {
+                // Writing it in place would change every other name of the same file, too.
+                refused.push(format!("{path} has other hard links"));
+                blocked = true;
+            }
+            if blocked {
+                break;
+            }
+        }
+    }
+    if !refused.is_empty() {
+        bail!(
+            "{commit} would overwrite local files: {}; move them away first",
+            refused.join(", ")
+        );
+    }
+    Ok(())
 }
 
 // The release commit is created from Git objects, so the files it changed are written to the index

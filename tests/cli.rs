@@ -2006,6 +2006,132 @@ fn prepare_without_a_git_identity_says_how_to_set_one() {
     }
 }
 
+/// `impure_prepare_repository` with the version files `extra` added to every profile but
+/// `python`, and a release-worthy commit on top for `prepare`.
+fn impure_prepare_repository_with(extra: &str, setup: impl FnOnce(&GitRepo)) -> GitRepo {
+    let anchor = "spelling = \"pep440\"; }\n        ];\n        tag.format";
+    assert_eq!(IMPURE_PREPARE_FLAKE.matches(anchor).count(), 1);
+    let flake = IMPURE_PREPARE_FLAKE
+        .replace(
+            anchor,
+            &format!("spelling = \"pep440\"; }}\n          {extra}\n        ];\n        tag.format"),
+        )
+        .replace(
+            "gitmoji.catalog = {};",
+            r#"gitmoji.catalog.sparkles = { emoji = "✨"; description = "Introduce new features."; semver = "minor"; };"#,
+        );
+    let repository = GitRepo::new();
+    write_cargo_version(&repository, "0.0.0");
+    repository.write(
+        "pyproject.toml",
+        "[project]\nname = \"example\"\nversion = \"0.0.0\"\n",
+    );
+    repository.write("flake.nix", flake);
+    repository.write("flake.lock", LOCK_FILE);
+    setup(&repository);
+    repository.commit("✨ Add the first feature");
+    repository
+}
+
+/// Runs `prepare` and `prepare --impure` and asserts that both fail with `expected` and leave
+/// HEAD, the branch, the index, and `untouched` as they were.
+fn assert_prepare_refuses(repository: &GitRepo, expected: &str, untouched: &[&Path]) {
+    let snapshot = || {
+        (
+            repository.git(["rev-parse", "HEAD"]),
+            repository.git(["symbolic-ref", "HEAD"]),
+            repository.git(["ls-files", "--stage"]),
+            untouched
+                .iter()
+                .map(|path| std::fs::read(path).ok())
+                .collect::<Vec<_>>(),
+        )
+    };
+    let before = snapshot();
+    for command in [
+        &["prepare"][..],
+        &["prepare", "--impure", "--version", DESCRIBED],
+    ] {
+        let stderr = failure(&presswerk_in(repository.path(), command));
+        assert!(stderr.contains(expected), "{command:?}: {stderr}");
+        assert_eq!(snapshot(), before, "{command:?}");
+    }
+}
+
+#[test]
+fn prepare_never_overwrites_an_ignored_file_the_commit_does_not_hold() {
+    let repository = impure_prepare_repository_with(
+        r#"{ path = ".github/badge.svg"; badge = { colorScheme = "auto"; }; }"#,
+        |repository| repository.write(".gitignore", ".github/badge.svg\n"),
+    );
+    repository.write(".github/badge.svg", "local badge\n");
+
+    assert_prepare_refuses(
+        &repository,
+        ".github/badge.svg exists locally but not in the commit",
+        &[&repository.path().join(".github/badge.svg")],
+    );
+    assert_eq!(
+        std::fs::read_to_string(repository.path().join(".github/badge.svg")).unwrap(),
+        "local badge\n"
+    );
+}
+
+#[test]
+fn prepare_never_writes_through_a_committed_symbolic_link() {
+    let repository =
+        impure_prepare_repository_with(r#"{ path = "VERSION"; plain = { }; }"#, |repository| {
+            // The link text reads as the version, so `prepare` gets as far as writing it.
+            repository.write("0.0.0", "unrelated\n");
+            std::os::unix::fs::symlink("0.0.0", repository.path().join("VERSION")).unwrap();
+        });
+
+    assert_prepare_refuses(
+        &repository,
+        "VERSION is a symbolic link in the commit",
+        &[&repository.path().join("0.0.0")],
+    );
+    assert_eq!(
+        std::fs::read_to_string(repository.path().join("0.0.0")).unwrap(),
+        "unrelated\n"
+    );
+}
+
+#[test]
+fn prepare_never_writes_through_a_hard_link() {
+    let repository =
+        impure_prepare_repository_with(r#"{ path = "VERSION"; plain = { }; }"#, |repository| {
+            repository.write("VERSION", "0.0.0\n")
+        });
+    // A clean VERSION that shares its inode with a file outside the repository, as a build tree
+    // that links its sources does.
+    let outside = tempfile::tempdir().unwrap();
+    let other = outside.path().join("VERSION");
+    std::fs::hard_link(repository.path().join("VERSION"), &other).unwrap();
+    assert_eq!(repository.git(["status", "--porcelain"]), "");
+
+    assert_prepare_refuses(&repository, "VERSION has other hard links", &[&other]);
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "0.0.0\n");
+}
+
+#[test]
+fn prepare_never_writes_through_a_local_parent_link() {
+    let repository = impure_prepare_repository_with(
+        r#"{ path = "badges/version.svg"; badge = { colorScheme = "auto"; }; }"#,
+        |_| {},
+    );
+    let outside = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), repository.path().join("badges")).unwrap();
+    std::fs::write(repository.path().join(".git/info/exclude"), "badges\n").unwrap();
+
+    assert_prepare_refuses(
+        &repository,
+        "badges is a local symbolic link",
+        &[&outside.path().join("version.svg")],
+    );
+    assert!(!outside.path().join("version.svg").exists());
+}
+
 /// Like the release module, the flake reads the version only from `pyproject.toml`, so a PEP 440
 /// development release there leaves no version, though `Chart.yaml`, a regex file the flake does
 /// not read, spells it in SemVer.

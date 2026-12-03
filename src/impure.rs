@@ -18,7 +18,7 @@ use crate::evaluation::{DEFAULT_PROFILE, EvaluationError, ReleaseDeclarationEval
 use crate::pep440;
 use crate::preparation::{
     GitSourceTree, check_out_release_files, locally_changed_release_files, read_required_text,
-    write_version_files,
+    refuse_unsafe_destinations, write_version_files,
 };
 use crate::prerelease::PreReleaseIdentifier;
 use crate::publication::{
@@ -425,7 +425,7 @@ pub fn prepare_impure(
                 changed.join(", ")
             );
         }
-        Ok(())
+        refuse_unsafe_destinations(&repository, &tree, &files, "the impure commit")
     };
     check_working_tree()?;
     let head = repository

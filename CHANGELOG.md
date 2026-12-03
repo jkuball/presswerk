@@ -8,6 +8,8 @@
   version; run `prepare --impure` first.
 - 🐛 `prepare` now says how to set `user.name` and `user.email` when Git has no identity to commit
   with.
+- 🐛 `prepare` now refuses to write a version file through a symbolic link or over a local file
+  that the commit does not hold, such as an ignored badge.
 
 ## [0.25.0] - 2026-12-03
 
