@@ -12,7 +12,7 @@
 //! commits them locally, with `HEAD` detached at the commit, so a build of that commit carries
 //! the version that `publish --impure` then publishes.
 
-use crate::declaration::{Purity, ReleaseDeclaration, Spelling, Tag};
+use crate::declaration::{Purity, ReleaseDeclaration, Spelling, Tag, VersionFile};
 use crate::describe::pep440_spelling;
 use crate::evaluation::{DEFAULT_PROFILE, EvaluationError, ReleaseDeclarationEvaluator};
 use crate::pep440;
@@ -118,6 +118,13 @@ pub fn publish_impure(
         &declaration.tag,
         &version,
     )?;
+    check_version_files(
+        repository_path,
+        evaluated.commit,
+        &declaration.version_files,
+        &version,
+    )
+    .map_err(|error| PublicationError::new(format!("{error:#}")))?;
 
     let publishers = declaration
         .publishers
@@ -263,6 +270,59 @@ fn impure_spelling(path: &str, spelling: Spelling, version: &Version) -> anyhow:
             )
         }),
     }
+}
+
+/// Fails unless every version file of `commit` that carries a version carries `version`, in its
+/// own spelling, so the build of the commit is the build of the published version.
+fn check_version_files(
+    repository_path: &Path,
+    commit: Oid,
+    version_files: &[VersionFile],
+    version: &Version,
+) -> anyhow::Result<()> {
+    let repository = Repository::open(repository_path).context("could not open Git repository")?;
+    let tree = repository
+        .find_commit(commit)
+        .and_then(|commit| commit.tree())
+        .with_context(|| format!("could not read the tree of {commit}"))?;
+    let source_tree = GitSourceTree {
+        repository: &repository,
+        tree: &tree,
+    };
+    let writers = version_files
+        .iter()
+        .map(|file| file.writer(&source_tree))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut wrong = Vec::new();
+    for writer in writers.iter().filter(|writer| writer.reads_version()) {
+        let contents = read_required_text(&repository, &tree, writer.path())?;
+        let found = writer.read_spelled(&contents)?;
+        let carries = match writer.spelling() {
+            Spelling::Semver => Version::parse(&found).ok().as_ref() == Some(version),
+            Spelling::Pep440 => {
+                let Some(expected) = pep440_spelling(version) else {
+                    wrong.push(format!(
+                        "{} spells the version in PEP 440, which has no spelling for {version}",
+                        writer.path()
+                    ));
+                    continue;
+                };
+                // Exactly the normalized spelling, as the flake and `prepare --impure` require.
+                found == expected
+            }
+        };
+        if !carries {
+            wrong.push(format!("{} carries {found}", writer.path()));
+        }
+    }
+    if !wrong.is_empty() {
+        bail!(
+            "the version files of {} do not carry version {version}: {}; write them with `presswerk prepare --impure --version {version}` and build that commit",
+            crate::publication::short_oid(commit),
+            wrong.join(", ")
+        );
+    }
+    Ok(())
 }
 
 /// What `prepare --impure` committed.

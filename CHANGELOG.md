@@ -4,6 +4,8 @@
 
 - ✨ `prepare --impure --version <version>` writes the version files of a profile into a local
   commit that `publish --impure` publishes without `--version`.
+- 💥 `publish --impure` now fails when a version file of the profile does not carry the published
+  version; run `prepare --impure` first.
 
 ## [0.25.0] - 2026-12-03
 

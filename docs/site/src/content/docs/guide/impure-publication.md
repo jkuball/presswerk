@@ -34,7 +34,8 @@ An impure publication:
 - pushes no Git tag, has no release commit, and never enters the release history, so `plan` and
   `prepare` never see it;
 - needs a SemVer pre-release version that no release can take, such as
-  `1.3.0-dev.1795962612.g0123abc…`;
+  `1.3.0-dev.1795962612.g0123abc…`, written into the version files by
+  [`prepare --impure`](#version-files) before the build;
 - still compares every publisher's remote state before anything is written, so a retry with the
   same inputs changes nothing and different bytes under the same version fail the run;
 - moves the aliases of its profile, only forward, so an older build that finishes after a newer
@@ -139,6 +140,12 @@ Before `HEAD` moves, `prepare --impure` evaluates the profile at the new commit 
 declare the prepared version. A PEP 440 development release defines no version in the flake, and
 the flake does not read regex files, so a profile needs another version file the flake reads in
 SemVer, such as a Cargo manifest or a TOML, JSON, or plain file.
+
+Every impure flow runs `prepare --impure` before `publish --impure`, including a profile that only
+publishes OCI images. `publish --impure` reads every version file of the profile at the published
+commit and fails if one does not carry the published version in its spelling, so a build never
+goes out under a version its files do not name. The check holds for every commit, including one
+that was not made by `prepare --impure`.
 
 ## Options
 

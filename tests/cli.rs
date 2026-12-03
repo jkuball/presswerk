@@ -1869,6 +1869,112 @@ fn publish_impure_takes_the_version_of_an_impure_commit() {
     );
 }
 
+#[test]
+fn publish_impure_refuses_version_files_without_the_version() {
+    let repository = impure_prepare_repository();
+    let publish = |revision: &str, version: &str| {
+        failure(&presswerk_in(
+            repository.path(),
+            &[
+                "publish",
+                "--impure",
+                "-p",
+                "main",
+                "--var",
+                "channel=edge",
+                "--version",
+                version,
+                revision,
+            ],
+        ))
+    };
+
+    let stderr = publish("HEAD", DESCRIBED_MAIN);
+    assert!(
+        stderr.contains(&format!("do not carry version {DESCRIBED_MAIN}: Cargo.toml carries 0.0.0, Cargo.lock carries 0.0.0, pyproject.toml carries 0.0.0")),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!(
+            "presswerk prepare --impure --version {DESCRIBED_MAIN}"
+        )),
+        "{stderr}"
+    );
+    // A version that PEP 440 cannot spell is never in a PEP 440 file.
+    let stderr = publish("HEAD", "0.0.1-main.1");
+    assert!(
+        stderr.contains(
+            "pyproject.toml spells the version in PEP 440, which has no spelling for 0.0.1-main.1"
+        ),
+        "{stderr}"
+    );
+    // A PEP 440 file must carry the PEP 440 spelling of the version.
+    success(&presswerk_in(
+        repository.path(),
+        &[
+            "prepare",
+            "--impure",
+            "-p",
+            "main",
+            "--version",
+            DESCRIBED_MAIN,
+        ],
+    ));
+    let pep440 = presswerk::describe::pep440_spelling(&DESCRIBED_MAIN.parse().unwrap()).unwrap();
+    repository.write(
+        "pyproject.toml",
+        "[project]\nname = \"example\"\nversion = \"0.0.0\"\n",
+    );
+    let message = format!("🚧 Impure {DESCRIBED_MAIN}\n\nPresswerk-Impure: {DESCRIBED_MAIN}");
+    repository.git([
+        "commit",
+        "--quiet",
+        "--all",
+        "--amend",
+        "--message",
+        &message,
+    ]);
+    let stderr = publish("HEAD", DESCRIBED_MAIN);
+    assert!(stderr.contains("pyproject.toml carries 0.0.0"), "{stderr}");
+    assert!(!stderr.contains("Cargo.toml carries"), "{stderr}");
+    // An equivalent spelling that PEP 440 normalizes is not the spelling a file must hold.
+    let noncanonical = pep440.replace(".dev", "DEV");
+    repository.write(
+        "pyproject.toml",
+        format!("[project]\nname = \"example\"\nversion = \"{noncanonical}\"\n"),
+    );
+    repository.git([
+        "commit",
+        "--quiet",
+        "--all",
+        "--amend",
+        "--message",
+        &message,
+    ]);
+    let stderr = publish("HEAD", DESCRIBED_MAIN);
+    assert!(
+        stderr.contains(&format!("pyproject.toml carries {noncanonical}")),
+        "{stderr}"
+    );
+    repository.write(
+        "pyproject.toml",
+        format!("[project]\nname = \"example\"\nversion = \"{pep440}\"\n"),
+    );
+    repository.git([
+        "commit",
+        "--quiet",
+        "--all",
+        "--amend",
+        "--message",
+        &message,
+    ]);
+    let stderr = publish("HEAD", DESCRIBED_MAIN);
+    assert!(
+        stderr.contains("for publishers.oci-image.image.password is not set"),
+        "{stderr}"
+    );
+}
+
 /// Like the release module, the flake reads the version only from `pyproject.toml`, so a PEP 440
 /// development release there leaves no version, though `Chart.yaml`, a regex file the flake does
 /// not read, spells it in SemVer.
