@@ -68,6 +68,10 @@ let
     [project]
     version = "1.2.3rc1"
   '';
+  developmentPyprojectFixture = builtins.toFile "pyproject.toml" ''
+    [project]
+    version = "1.2.3.dev1700000000123456789"
+  '';
   semverPyprojectFixture = builtins.toFile "pyproject.toml" ''
     [project]
     version = "1.2.3-rc.1"
@@ -454,6 +458,15 @@ in
         }))
         [ cargoTomlFixture devCargoTomlFixture aliasCargoTomlFixture ];
       expected = [ false false false ];
+    };
+
+    "test a PEP 440 development release defines no version beside a SemVer file" = {
+      expr = (mkRelease {
+        sourceRoot = fixtureRoot;
+        versionFiles.cargo.example.cargoToml = builtins.baseNameOf rcCargoTomlFixture;
+        versionFiles.toml.pyproject = pep440Pyproject developmentPyprojectFixture;
+      }).version;
+      expected = "1.2.3-rc.1";
     };
 
     "test a file spelled in PEP 440 must hold the normalized spelling" = {
