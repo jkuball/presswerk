@@ -507,7 +507,7 @@
         impure = mkOption {
           type = types.bool;
           default = false;
-          description = "Whether the declaration is only for `presswerk prepare --impure` and `presswerk publish --impure`, such as a profile for the builds of pull requests. Every other command, `plan` and `prepare` without `--impure` included, refuses it, so it can never produce a release. Only such a declaration may have an OCI image publisher without tags, which moves nothing but its aliases.";
+          description = "Whether the declaration is only for `presswerk prepare --impure` and `presswerk publish --impure`, such as a profile for the builds of pull requests. `plan`, `prepare`, and `publish` without `--impure` refuse it, so it can never produce a release. Only such a declaration may have an OCI image publisher without tags, which moves nothing but its aliases.";
         };
 
         stable = mkOption {
