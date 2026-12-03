@@ -1975,6 +1975,37 @@ fn publish_impure_refuses_version_files_without_the_version() {
     );
 }
 
+#[test]
+fn prepare_without_a_git_identity_says_how_to_set_one() {
+    // Keep the host's global and system Git configuration, and with it any identity, out of reach.
+    let home = tempfile::tempdir().unwrap();
+    let nowhere = home.path().join("missing");
+    let environment = [
+        ("HOME", home.path()),
+        ("XDG_CONFIG_HOME", home.path()),
+        ("GIT_CONFIG_GLOBAL", nowhere.as_path()),
+        ("GIT_CONFIG_NOSYSTEM", Path::new("1")),
+    ];
+    for (repository, command) in [
+        (
+            impure_prepare_repository(),
+            &["prepare", "--impure", "--version", DESCRIBED][..],
+        ),
+        (release_repository(), &["prepare"]),
+    ] {
+        repository.git(["config", "--unset", "user.name"]);
+        repository.git(["config", "--unset", "user.email"]);
+        let parent = repository.head();
+        let stderr = failure(&presswerk_in_with(repository.path(), command, &environment));
+        assert!(
+            stderr.contains("no Git identity to commit with; set user.name and user.email"),
+            "{command:?}: {stderr}"
+        );
+        assert_eq!(repository.head(), parent, "{command:?}");
+        assert_eq!(repository.git(["status", "--porcelain"]), "", "{command:?}");
+    }
+}
+
 /// Like the release module, the flake reads the version only from `pyproject.toml`, so a PEP 440
 /// development release there leaves no version, though `Chart.yaml`, a regex file the flake does
 /// not read, spells it in SemVer.

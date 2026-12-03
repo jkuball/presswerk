@@ -6,6 +6,8 @@
   commit that `publish --impure` publishes without `--version`.
 - 💥 `publish --impure` now fails when a version file of the profile does not carry the published
   version; run `prepare --impure` first.
+- 🐛 `prepare` now says how to set `user.name` and `user.email` when Git has no identity to commit
+  with.
 
 ## [0.25.0] - 2026-12-03
 

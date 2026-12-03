@@ -280,7 +280,11 @@ fn commit_signature(
     repository: &Repository,
 ) -> Result<git2::Signature<'static>, ReleaseCommitError> {
     repository.signature().map_err(|source| {
-        ReleaseCommitError::git("could not read Git author configuration", source)
+        if source.code() == ErrorCode::NotFound {
+            ReleaseCommitError::MissingIdentity
+        } else {
+            ReleaseCommitError::git("could not read Git author configuration", source)
+        }
     })
 }
 
@@ -461,6 +465,8 @@ pub enum ReleaseCommitError {
         reason: &'static str,
     },
     InvalidMessage(String),
+    /// Git has no `user.name` or `user.email` to commit with.
+    MissingIdentity,
     Git {
         operation: String,
         source: git2::Error,
@@ -499,6 +505,9 @@ impl fmt::Display for ReleaseCommitError {
                 actual.map_or_else(|| "no commit".into(), |actual| actual.to_string())
             ),
             Self::InvalidMessage(message) => formatter.write_str(message),
+            Self::MissingIdentity => formatter.write_str(
+                "no Git identity to commit with; set user.name and user.email, such as with `git config user.name \"Release Bot\"` and `git config user.email bot@example.com`",
+            ),
             Self::InvalidPath { path, reason } => {
                 write!(
                     formatter,
@@ -518,7 +527,8 @@ impl Error for ReleaseCommitError {
             Self::BranchMoved { .. }
             | Self::HeadMoved { .. }
             | Self::InvalidPath { .. }
-            | Self::InvalidMessage(_) => None,
+            | Self::InvalidMessage(_)
+            | Self::MissingIdentity => None,
         }
     }
 }

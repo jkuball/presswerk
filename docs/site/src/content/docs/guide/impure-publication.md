@@ -124,9 +124,10 @@ HEAD is detached at 4567def. Build it and run `presswerk publish --impure HEAD`;
 The commit holds nothing but the version files: no changelog, no notes, and no analysis, so it
 works in a shallow clone. Its subject follows the declared analyzer, such as
 `chore(impure): <version>` for Conventional Commits, and its trailer `Presswerk-Impure: <version>`
-names the version. It takes the Git identity of the job like `prepare` does. No branch moves:
-`HEAD` is detached at the new commit, and the version files in the working tree and index match
-it. Local changes in a version file stop the run, as they stop `prepare`.
+names the version. It takes the Git identity of the job like `prepare` does, and fails with a hint
+if there is none. No branch moves: `HEAD` is detached at the new commit, and the version files in
+the working tree and index match it. Local changes in a version file stop the run, as they stop
+`prepare`.
 
 The commit is for the build and `publish --impure` alone. Never push it. `plan`, `prepare`, and
 `publish` without `--impure` refuse a `HEAD` that carries the trailer, so check out the branch
