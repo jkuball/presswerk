@@ -22,11 +22,28 @@ pub trait VersionFileWriter {
 
     fn read_version(&self, contents: &str) -> Result<Version, VersionFileError>;
 
-    fn write_version(&self, contents: &str, version: &Version) -> Result<String, VersionFileError>;
+    /// The version text in the file as it is spelled, unparsed, such as
+    /// `1.2.4.dev1795962612001194684`, which no SemVer version names.
+    fn read_spelled(&self, contents: &str) -> Result<String, VersionFileError> {
+        self.read_version(contents)
+            .map(|version| version.to_string())
+    }
+
+    /// Writes `spelled`, a version already in this file's spelling.
+    fn write_spelled(&self, contents: &str, spelled: &str) -> Result<String, VersionFileError>;
+
+    fn write_version(&self, contents: &str, version: &Version) -> Result<String, VersionFileError> {
+        self.write_spelled(contents, &self.spell(version)?)
+    }
+
+    /// How the file spells the version.
+    fn spelling(&self) -> Spelling {
+        Spelling::Semver
+    }
 
     /// `version` as this file spells it, such as `1.4.0rc1` for the PEP 440 spelling.
     fn spell(&self, version: &Version) -> Result<String, VersionFileError> {
-        Ok(version.to_string())
+        spell_as(self.path(), self.spelling(), version)
     }
 }
 
@@ -74,8 +91,20 @@ impl<T: VersionFileWriter + ?Sized> VersionFileWriter for &T {
         (**self).read_version(contents)
     }
 
+    fn read_spelled(&self, contents: &str) -> Result<String, VersionFileError> {
+        (**self).read_spelled(contents)
+    }
+
+    fn write_spelled(&self, contents: &str, spelled: &str) -> Result<String, VersionFileError> {
+        (**self).write_spelled(contents, spelled)
+    }
+
     fn write_version(&self, contents: &str, version: &Version) -> Result<String, VersionFileError> {
         (**self).write_version(contents, version)
+    }
+
+    fn spelling(&self) -> Spelling {
+        (**self).spelling()
     }
 
     fn spell(&self, version: &Version) -> Result<String, VersionFileError> {
@@ -84,8 +113,8 @@ impl<T: VersionFileWriter + ?Sized> VersionFileWriter for &T {
 }
 
 impl VersionFileWriter for TomlVersionFile {
-    fn spell(&self, version: &Version) -> Result<String, VersionFileError> {
-        write_spelled(&self.path, self.spelling, version)
+    fn spelling(&self) -> Spelling {
+        self.spelling
     }
 
     fn path(&self) -> &str {
@@ -93,6 +122,10 @@ impl VersionFileWriter for TomlVersionFile {
     }
 
     fn read_version(&self, contents: &str) -> Result<Version, VersionFileError> {
+        parse_spelled(&self.path, self.spelling, &self.read_spelled(contents)?)
+    }
+
+    fn read_spelled(&self, contents: &str) -> Result<String, VersionFileError> {
         let document = parse_toml(&self.path, contents)?;
         let item = find_item(
             document.as_item(),
@@ -104,19 +137,15 @@ impl VersionFileWriter for TomlVersionFile {
                 self.path, self.toml
             ))
         })?;
-        parse_spelled(
-            &self.path,
-            self.spelling,
-            item.as_str().ok_or_else(|| {
-                VersionFileError::Invalid(format!(
-                    "TOML key {} in {} must be a string",
-                    self.toml, self.path
-                ))
-            })?,
-        )
+        item.as_str().map(ToOwned::to_owned).ok_or_else(|| {
+            VersionFileError::Invalid(format!(
+                "TOML key {} in {} must be a string",
+                self.toml, self.path
+            ))
+        })
     }
 
-    fn write_version(&self, contents: &str, version: &Version) -> Result<String, VersionFileError> {
+    fn write_spelled(&self, contents: &str, spelled: &str) -> Result<String, VersionFileError> {
         let document = parse_toml(&self.path, contents)?;
         let item = find_item(
             document.as_item(),
@@ -134,12 +163,7 @@ impl VersionFileWriter for TomlVersionFile {
                 self.toml, self.path
             )));
         }
-        replace_string(
-            &self.path,
-            contents,
-            item,
-            &write_spelled(&self.path, self.spelling, version)?,
-        )
+        replace_string(&self.path, contents, item, spelled)
     }
 }
 
@@ -181,8 +205,8 @@ impl JsonVersionFile {
 }
 
 impl VersionFileWriter for JsonVersionFile {
-    fn spell(&self, version: &Version) -> Result<String, VersionFileError> {
-        write_spelled(&self.path, self.spelling, version)
+    fn spelling(&self) -> Spelling {
+        self.spelling
     }
 
     fn path(&self) -> &str {
@@ -190,22 +214,24 @@ impl VersionFileWriter for JsonVersionFile {
     }
 
     fn read_version(&self, contents: &str) -> Result<Version, VersionFileError> {
-        let (_, version) = self.locate(contents)?;
-        parse_spelled(&self.path, self.spelling, &version)
+        parse_spelled(&self.path, self.spelling, &self.read_spelled(contents)?)
     }
 
-    fn write_version(&self, contents: &str, version: &Version) -> Result<String, VersionFileError> {
+    fn read_spelled(&self, contents: &str) -> Result<String, VersionFileError> {
+        self.locate(contents).map(|(_, version)| version)
+    }
+
+    fn write_spelled(&self, contents: &str, spelled: &str) -> Result<String, VersionFileError> {
         let (range, _) = self.locate(contents)?;
         let mut written = contents.to_owned();
-        let version = write_spelled(&self.path, self.spelling, version)?;
-        written.replace_range(range, &format!("\"{version}\""));
+        written.replace_range(range, &format!("\"{spelled}\""));
         Ok(written)
     }
 }
 
 impl VersionFileWriter for PlainVersionFile {
-    fn spell(&self, version: &Version) -> Result<String, VersionFileError> {
-        write_spelled(&self.path, self.spelling, version)
+    fn spelling(&self) -> Spelling {
+        self.spelling
     }
 
     fn path(&self) -> &str {
@@ -213,14 +239,16 @@ impl VersionFileWriter for PlainVersionFile {
     }
 
     fn read_version(&self, contents: &str) -> Result<Version, VersionFileError> {
-        let (version, _) = split_line_break(contents);
-        parse_spelled(&self.path, self.spelling, version)
+        parse_spelled(&self.path, self.spelling, &self.read_spelled(contents)?)
     }
 
-    fn write_version(&self, contents: &str, version: &Version) -> Result<String, VersionFileError> {
+    fn read_spelled(&self, contents: &str) -> Result<String, VersionFileError> {
+        Ok(split_line_break(contents).0.to_owned())
+    }
+
+    fn write_spelled(&self, contents: &str, spelled: &str) -> Result<String, VersionFileError> {
         let (_, line_break) = split_line_break(contents);
-        let version = write_spelled(&self.path, self.spelling, version)?;
-        Ok(format!("{version}{line_break}"))
+        Ok(format!("{spelled}{line_break}"))
     }
 }
 
@@ -253,8 +281,8 @@ impl RegexVersionFile {
 }
 
 impl VersionFileWriter for RegexVersionFile {
-    fn spell(&self, version: &Version) -> Result<String, VersionFileError> {
-        write_spelled(&self.path, self.spelling, version)
+    fn spelling(&self) -> Spelling {
+        self.spelling
     }
 
     fn path(&self) -> &str {
@@ -262,14 +290,17 @@ impl VersionFileWriter for RegexVersionFile {
     }
 
     fn read_version(&self, contents: &str) -> Result<Version, VersionFileError> {
-        let range = self.locate(contents)?;
-        parse_spelled(&self.path, self.spelling, &contents[range])
+        parse_spelled(&self.path, self.spelling, &self.read_spelled(contents)?)
     }
 
-    fn write_version(&self, contents: &str, version: &Version) -> Result<String, VersionFileError> {
+    fn read_spelled(&self, contents: &str) -> Result<String, VersionFileError> {
+        Ok(contents[self.locate(contents)?].to_owned())
+    }
+
+    fn write_spelled(&self, contents: &str, spelled: &str) -> Result<String, VersionFileError> {
         let range = self.locate(contents)?;
         let mut written = contents.to_owned();
-        written.replace_range(range, &write_spelled(&self.path, self.spelling, version)?);
+        written.replace_range(range, spelled);
         Ok(written)
     }
 }
@@ -305,7 +336,7 @@ impl VersionFileWriter for CargoLockVersionFile {
         parse_version(&self.path, version)
     }
 
-    fn write_version(&self, contents: &str, version: &Version) -> Result<String, VersionFileError> {
+    fn write_spelled(&self, contents: &str, spelled: &str) -> Result<String, VersionFileError> {
         let document = parse_toml(&self.path, contents)?;
         let package = cargo_package(document.as_item(), &self.path, &self.cargo_lock)?;
         let item = package.get("version").ok_or_else(|| {
@@ -320,7 +351,7 @@ impl VersionFileWriter for CargoLockVersionFile {
                 self.cargo_lock, self.path
             )));
         }
-        replace_string(&self.path, contents, item, &version.to_string())
+        replace_string(&self.path, contents, item, spelled)
     }
 }
 
@@ -380,7 +411,7 @@ impl VersionFileWriter for CargoWorkspaceLock {
         })
     }
 
-    fn write_version(&self, contents: &str, version: &Version) -> Result<String, VersionFileError> {
+    fn write_spelled(&self, contents: &str, spelled: &str) -> Result<String, VersionFileError> {
         let document = parse_toml(&self.path, contents)?;
         let mut spans = self
             .versions(document.as_item())?
@@ -393,7 +424,7 @@ impl VersionFileWriter for CargoWorkspaceLock {
             .collect::<Result<Vec<_>, _>>()?;
         // Replace from the end so that earlier spans stay valid.
         spans.sort_by_key(|span| std::cmp::Reverse(span.start));
-        let replacement = Value::from(version.to_string()).to_string();
+        let replacement = Value::from(spelled).to_string();
         let mut written = contents.to_owned();
         for span in spans {
             written.replace_range(span, &replacement);
@@ -565,12 +596,9 @@ impl VersionFileWriter for BadgeVersionFile {
         )))
     }
 
-    fn write_version(
-        &self,
-        _contents: &str,
-        version: &Version,
-    ) -> Result<String, VersionFileError> {
-        Ok(crate::badge::render(version, self.badge.color_scheme))
+    fn write_spelled(&self, _contents: &str, spelled: &str) -> Result<String, VersionFileError> {
+        let version = parse_version(&self.path, spelled)?;
+        Ok(crate::badge::render(&version, self.badge.color_scheme))
     }
 }
 
@@ -644,11 +672,7 @@ fn parse_spelled(
 }
 
 /// `version` as a file with `spelling` writes it.
-fn write_spelled(
-    path: &str,
-    spelling: Spelling,
-    version: &Version,
-) -> Result<String, VersionFileError> {
+fn spell_as(path: &str, spelling: Spelling, version: &Version) -> Result<String, VersionFileError> {
     match spelling {
         Spelling::Semver => Ok(version.to_string()),
         Spelling::Pep440 => pep440::to_pep440(version)
