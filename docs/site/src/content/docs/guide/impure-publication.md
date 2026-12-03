@@ -84,33 +84,73 @@ release through `imports` and overrides it with the usual module priorities:
 }
 ```
 
-Then this command publishes the image under the version that `version describe` gives for the
-commit and moves the alias `snapshot-nightly` to it:
+Then these commands write the version that `version describe` gives for the commit into the
+version files, publish the image built from them under that version, and move the alias
+`snapshot-nightly` to it:
 
 ```console
-$ presswerk publish --impure -p snapshot --var channel=nightly \
-    --version "$(presswerk version describe HEAD)" HEAD
+$ presswerk prepare --impure -p snapshot --version "$(presswerk version describe HEAD)"
+$ presswerk publish --impure -p snapshot --var channel=nightly HEAD
 ```
 
-Without `--profile`, `publish --impure` uses `presswerk.default`, like every other command.
+Without `--profile`, `prepare --impure` and `publish --impure` use `presswerk.default`, like every
+other command.
 
 The module system cannot remove what an import declares, so every publisher has
 [`enable`](/reference/options/), `true` by default. A disabled publisher is left out of the
 declaration, together with the `after` and `before` edges that name it.
 
 [`impure = true`](/reference/options/#impure) marks a declaration as only for
-`publish --impure`. Every other command refuses it, `plan` and `prepare` included, so a profile
-can never produce a release by mistake.
+`prepare --impure` and `publish --impure`. `plan`, `prepare`, and `publish` without `--impure`
+refuse it, so a profile can never produce a release by mistake; `version describe` still reads it.
+
+## Version files
+
+Registries read the version from the artifact itself, such as `Cargo.toml` in a crate or
+`package.json` in an npm tarball, so the version files must carry the version before the build.
+`presswerk prepare --impure --version <version>` writes it into every version file of the profile,
+each in its own spelling, and commits them on `HEAD`:
+
+```console
+$ presswerk prepare --impure --version "$(presswerk version describe --label pr123 HEAD)"
+Preparing impure 1.3.0-pr123.1796304193.g0123abc… on 0123abc
+  version  Cargo.toml  1.2.0 -> 1.3.0-pr123.1796304193.g0123abc…
+  version  Cargo.lock  1.2.0 -> 1.3.0-pr123.1796304193.g0123abc…
+  commit   4567def     🚧 Impure 1.3.0-pr123.1796304193.g0123abc…
+HEAD is detached at 4567def. Build it and run `presswerk publish --impure HEAD`; never push this commit.
+```
+
+The commit holds nothing but the version files: no changelog, no notes, and no analysis, so it
+works in a shallow clone. Its subject follows the declared analyzer, such as
+`chore(impure): <version>` for Conventional Commits, and its trailer `Presswerk-Impure: <version>`
+names the version. It takes the Git identity of the job like `prepare` does. No branch moves:
+`HEAD` is detached at the new commit, and the version files in the working tree and index match
+it. Local changes in a version file stop the run, as they stop `prepare`.
+
+The commit is for the build and `publish --impure` alone. Never push it. `plan`, `prepare`, and
+`publish` without `--impure` refuse a `HEAD` that carries the trailer, so check out the branch
+again, such as with `git switch -`, before you prepare a release.
+
+A version file spelled in PEP 440 gets the spelling of `version describe --format pep440`, such as
+`1.3.0.dev1796304193001194684`, so `prepare --impure` needs a version of the form
+`<base>-<label>.<seconds>.g<sha>` that `version describe` gives. A profile whose version files are
+all spelled in PEP 440 carries no SemVer version to publish, and `prepare --impure` refuses it.
+Before `HEAD` moves, `prepare --impure` evaluates the profile at the new commit and requires it to
+declare the prepared version. A PEP 440 development release defines no version in the flake, and
+the flake does not read regex files, so a profile needs another version file the flake reads in
+SemVer, such as a Cargo manifest or a TOML, JSON, or plain file.
 
 ## Options
 
 These options are only valid with `--impure`:
 
 - `--version <version>`: the version to publish, usually from `presswerk version describe`, which
-  gives the same version for the same revision and a higher one for every later commit. It may be
-  left out when an `--artifact` file already carries the version, such as an npm tarball, a crate,
-  or a Helm chart, and must match them otherwise. OCI images and Python files carry no version
-  Presswerk can use, so a profile with only those needs `--version`. A version must not start
+  gives the same version for the same revision and a higher one for every later commit. It
+  defaults to the version of a commit that `prepare --impure` made, and must match it if given.
+  It may also be left out when an `--artifact` file already carries the version, such as an npm
+  tarball, a crate, or a Helm chart, and must match them otherwise. OCI images and Python files
+  carry no version Presswerk can use, so a profile with only those needs `--version` unless the
+  commit was made by `prepare --impure`. A version must not start
   with an identifier that `prepare --pre` uses, and no release tag may carry it, in the tag format
   of the profile or of `presswerk.default`. That check reads the local tags, so CI fetches them, as
   `version describe` needs anyway.
@@ -149,23 +189,21 @@ presswerk.pr = presswerk.lib.mkRelease ({ lib, ... }: {
 
 The images come from the store paths of the flake, as for a release. Packages for other
 repositories are often the point of such builds. Say the release also publishes a Python package
-`lib`: a package carries its version in its archive, so build the wheel in an earlier job with the
-version of the run and hand it over with `--artifact`. The profile needs nothing for it, since PyPI
-has no dist-tags. `version describe` gives the version in both spellings; PEP 440 has no room for
-the label, so the wheel is `lib-1.3.0.dev….whl`, without `pr123`:
+`lib` whose `pyproject.toml` is a version file spelled in PEP 440: a package carries its version
+in its archive, so [`prepare --impure`](#version-files) writes the version of the run into the
+version files before the flake builds anything. The profile needs nothing for the package, since
+PyPI has no dist-tags. PEP 440 has no room for the label, so the wheel is `lib-1.3.0.dev….whl`,
+without `pr123`:
 
 ```console
-$ version=$(presswerk version describe --label pr123 HEAD)
-$ python_version=$(presswerk version describe --format pep440 HEAD)
+$ presswerk prepare --impure -p pr --version "$(presswerk version describe --label pr123 HEAD)"
+$ presswerk publish --impure -p pr --var pr=123 HEAD
 ```
 
-A Python file carries no version Presswerk can use, so the run takes it from
-[`--version`](#options):
-
-```console
-$ presswerk publish --impure -p pr --var pr=123 --version "$version" \
-    --artifact python.lib=./dist/lib-$python_version-py3-none-any.whl HEAD
-```
+`publish --impure` takes the version from the commit, and the image and the wheel come from the
+store paths of that commit, each with the version in its files. A wheel built elsewhere, such as
+in an earlier job, still goes in with `--artifact`; it must carry the PEP 440 spelling of the
+version.
 
 Run the builds of one pull request one at a time, with its own concurrency group in CI. OCI aliases
 and the npm dist-tag of the upload only move forward, but a concurrent run can still interleave
@@ -198,7 +236,8 @@ presswerk.default = presswerk.lib.mkRelease {
 Run it for every push to the main branch:
 
 ```console
-$ presswerk publish --impure --version "$(presswerk version describe --label main HEAD)" HEAD
+$ presswerk prepare --impure --version "$(presswerk version describe --label main HEAD)"
+$ presswerk publish --impure HEAD
 ```
 
 `latest` moves to the newest build only: a build of an older commit that finishes later leaves it

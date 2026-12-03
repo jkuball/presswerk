@@ -7,6 +7,9 @@ use std::path::{Component, Path, PathBuf};
 
 const TRUSTED_PREDECESSOR_TRAILER: &str = "Presswerk-Trusted-Predecessor:";
 
+/// The trailer key of a commit made by `prepare --impure`, followed by its version.
+pub const IMPURE_TRAILER: &str = "Presswerk-Impure";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustedPredecessor {
     pub tag: String,
@@ -174,13 +177,62 @@ pub fn release_subject(analyzer: &Analyzer, tag: &str) -> String {
     }
 }
 
-pub fn create_release_commit(
+/// The subject of the local commit of `prepare --impure` for `version`, in the declared
+/// analyzer's convention. It names no tag, since an impure version is never released.
+#[must_use]
+pub fn impure_subject(analyzer: &Analyzer, version: &str) -> String {
+    match analyzer {
+        Analyzer::Gitmoji { .. } => format!("🚧 Impure {version}"),
+        Analyzer::Conventional { .. } => format!("chore(impure): {version}"),
+    }
+}
+
+/// The version in the `Presswerk-Impure` trailer of a commit message, if it has one.
+pub fn impure_version(message: &str) -> Result<Option<String>, ReleaseCommitError> {
+    let trailers = git2::message_trailers_strs(message)
+        .map_err(|source| ReleaseCommitError::git("could not read the commit trailers", source))?;
+    let mut versions = trailers
+        .iter()
+        .filter(|(key, _)| key.eq_ignore_ascii_case(IMPURE_TRAILER))
+        .map(|(_, value)| value.trim().to_owned());
+    let version = versions.next();
+    if versions.next().is_some() {
+        return Err(ReleaseCommitError::InvalidMessage(format!(
+            "the commit has more than one {IMPURE_TRAILER} trailer"
+        )));
+    }
+    Ok(version)
+}
+
+/// The version in the `Presswerk-Impure` trailer of `commit`. The message is decoded lossily, so
+/// the ASCII trailer counts in a message that is not UTF-8, too.
+pub fn impure_version_of(commit: &git2::Commit<'_>) -> Result<Option<String>, ReleaseCommitError> {
+    impure_version(&String::from_utf8_lossy(commit.message_bytes()))
+}
+
+/// Creates the commit of `prepare --impure` on `expected_parent` and detaches `HEAD` at it. No
+/// branch moves, so the commit stays local unless someone pushes it on purpose.
+pub fn create_impure_commit(
     repository_path: impl AsRef<Path>,
-    branch: &str,
     expected_parent: Oid,
     subject: &str,
+    version: &str,
     files: &[ReleaseFile],
-    trusted_predecessor: Option<&TrustedPredecessor>,
+) -> Result<Oid, ReleaseCommitError> {
+    let repository_path = repository_path.as_ref();
+    let commit = write_impure_commit(repository_path, expected_parent, subject, version, files)?;
+    detach_head(repository_path, expected_parent, commit)?;
+    Ok(commit)
+}
+
+/// Writes the commit of `prepare --impure` on `expected_parent` without changing any ref, so it
+/// can be checked before [`detach_head`] makes it `HEAD`.
+pub fn write_impure_commit(
+    repository_path: impl AsRef<Path>,
+    expected_parent: Oid,
+    subject: &str,
+    version: &str,
+    files: &[ReleaseFile],
 ) -> Result<Oid, ReleaseCommitError> {
     let repository = Repository::open(repository_path)
         .map_err(|source| ReleaseCommitError::git("could not open Git repository", source))?;
@@ -190,6 +242,54 @@ pub fn create_release_commit(
             source,
         )
     })?;
+    let tree = changed_tree(&repository, &parent, files)?;
+    let signature = commit_signature(&repository)?;
+    let message = format!("{subject}\n\n{IMPURE_TRAILER}: {version}");
+    repository
+        .commit(None, &signature, &signature, &message, &tree, &[&parent])
+        .map_err(|source| ReleaseCommitError::git("could not create the impure commit", source))
+}
+
+/// Detaches `HEAD` at `commit` if it is still at `expected_parent`. No branch moves.
+pub fn detach_head(
+    repository_path: impl AsRef<Path>,
+    expected_parent: Oid,
+    commit: Oid,
+) -> Result<(), ReleaseCommitError> {
+    let repository = Repository::open(repository_path)
+        .map_err(|source| ReleaseCommitError::git("could not open Git repository", source))?;
+    let head = repository
+        .head()
+        .ok()
+        .and_then(|head| head.peel_to_commit().ok())
+        .map(|head| head.id());
+    if head != Some(expected_parent) {
+        return Err(ReleaseCommitError::HeadMoved {
+            expected: expected_parent,
+            actual: head,
+            commit,
+        });
+    }
+    repository.set_head_detached(commit).map_err(|source| {
+        ReleaseCommitError::git(format!("could not detach HEAD at {commit}"), source)
+    })
+}
+
+/// The identity from the Git configuration, as `git commit` would use it, without a fallback.
+fn commit_signature(
+    repository: &Repository,
+) -> Result<git2::Signature<'static>, ReleaseCommitError> {
+    repository.signature().map_err(|source| {
+        ReleaseCommitError::git("could not read Git author configuration", source)
+    })
+}
+
+/// The tree of `parent` with `files` replaced.
+fn changed_tree<'r>(
+    repository: &'r Repository,
+    parent: &git2::Commit<'_>,
+    files: &[ReleaseFile],
+) -> Result<git2::Tree<'r>, ReleaseCommitError> {
     let mut tree_id = parent.tree_id();
     let mut paths = HashSet::new();
 
@@ -207,15 +307,32 @@ pub fn create_release_commit(
                 source,
             )
         })?;
-        tree_id = update_tree(&repository, Some(tree_id), &components, blob, &file.path)?;
+        tree_id = update_tree(repository, Some(tree_id), &components, blob, &file.path)?;
     }
 
-    let tree = repository.find_tree(tree_id).map_err(|source| {
+    repository.find_tree(tree_id).map_err(|source| {
         ReleaseCommitError::git(format!("could not read release tree {tree_id}"), source)
+    })
+}
+
+pub fn create_release_commit(
+    repository_path: impl AsRef<Path>,
+    branch: &str,
+    expected_parent: Oid,
+    subject: &str,
+    files: &[ReleaseFile],
+    trusted_predecessor: Option<&TrustedPredecessor>,
+) -> Result<Oid, ReleaseCommitError> {
+    let repository = Repository::open(repository_path)
+        .map_err(|source| ReleaseCommitError::git("could not open Git repository", source))?;
+    let parent = repository.find_commit(expected_parent).map_err(|source| {
+        ReleaseCommitError::git(
+            format!("could not find parent commit {expected_parent}"),
+            source,
+        )
     })?;
-    let signature = repository.signature().map_err(|source| {
-        ReleaseCommitError::git("could not read Git author configuration", source)
-    })?;
+    let tree = changed_tree(&repository, &parent, files)?;
+    let signature = commit_signature(&repository)?;
     let message = trusted_predecessor.map_or_else(
         || subject.to_owned(),
         |trusted| format!("{subject}\n\n{}", trusted.trailer()),
@@ -333,10 +450,17 @@ pub enum ReleaseCommitError {
         actual: Option<Oid>,
         commit: Oid,
     },
+    /// `HEAD` no longer names the commit that `prepare --impure` built on.
+    HeadMoved {
+        expected: Oid,
+        actual: Option<Oid>,
+        commit: Oid,
+    },
     InvalidPath {
         path: PathBuf,
         reason: &'static str,
     },
+    InvalidMessage(String),
     Git {
         operation: String,
         source: git2::Error,
@@ -365,6 +489,16 @@ impl fmt::Display for ReleaseCommitError {
                 "refused to move {branch} to release commit {commit}: expected {expected}, found {}",
                 actual.map_or_else(|| "no commit".into(), |actual| actual.to_string())
             ),
+            Self::HeadMoved {
+                expected,
+                actual,
+                commit,
+            } => write!(
+                formatter,
+                "refused to detach HEAD at impure commit {commit}: expected HEAD at {expected}, found {}",
+                actual.map_or_else(|| "no commit".into(), |actual| actual.to_string())
+            ),
+            Self::InvalidMessage(message) => formatter.write_str(message),
             Self::InvalidPath { path, reason } => {
                 write!(
                     formatter,
@@ -381,7 +515,10 @@ impl Error for ReleaseCommitError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Git { source, .. } => Some(source),
-            Self::BranchMoved { .. } | Self::InvalidPath { .. } => None,
+            Self::BranchMoved { .. }
+            | Self::HeadMoved { .. }
+            | Self::InvalidPath { .. }
+            | Self::InvalidMessage(_) => None,
         }
     }
 }

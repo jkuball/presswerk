@@ -1,8 +1,10 @@
 mod support;
 
 use git2::Oid;
+use presswerk::declaration::{Analyzer, ConventionalAnalyzer, GitmojiAnalyzer};
 use presswerk::release_commit::{
-    ReleaseCommitError, ReleaseFile, TrustedPredecessor, create_release_commit,
+    ReleaseCommitError, ReleaseFile, TrustedPredecessor, create_impure_commit,
+    create_release_commit, impure_subject, impure_version,
 };
 use support::GitRepo;
 
@@ -163,4 +165,87 @@ fn keeps_a_branch_that_no_longer_points_to_the_expected_parent() {
         repository.git(["rev-parse", &format!("{commit}^")]),
         expected
     );
+}
+
+#[test]
+fn the_impure_subject_follows_the_analyzer() {
+    let gitmoji = Analyzer::Gitmoji {
+        gitmoji: GitmojiAnalyzer {
+            catalog: support::gitmoji_catalog(),
+        },
+    };
+    let conventional = Analyzer::Conventional {
+        conventional: ConventionalAnalyzer {
+            catalog: support::conventional_catalog(),
+        },
+    };
+    assert_eq!(
+        impure_subject(&gitmoji, "1.2.3-pr.1"),
+        "🚧 Impure 1.2.3-pr.1"
+    );
+    assert_eq!(
+        impure_subject(&conventional, "1.2.3-pr.1"),
+        "chore(impure): 1.2.3-pr.1"
+    );
+}
+
+#[test]
+fn the_impure_version_comes_from_the_trailer_alone() {
+    assert_eq!(
+        impure_version("🚧 Impure 1.2.3-pr.1\n\nPresswerk-Impure: 1.2.3-pr.1\n").unwrap(),
+        Some("1.2.3-pr.1".to_owned())
+    );
+    // The subject or body does not count, only the trailer.
+    assert_eq!(
+        impure_version(
+            "✨ Mention Presswerk-Impure: 1.2.3-pr.1\n\nPresswerk-Impure: 1.2.3-pr.1\nin the body.\n\nRefs: #193\n"
+        )
+        .unwrap(),
+        None
+    );
+    assert_eq!(impure_version("🐛 Fix\n").unwrap(), None);
+    impure_version("🚧 Impure\n\nPresswerk-Impure: 1.2.3-a.1\nPresswerk-Impure: 1.2.3-b.1\n")
+        .unwrap_err();
+}
+
+#[test]
+fn an_impure_commit_detaches_head_and_moves_no_branch() {
+    let repository = GitRepo::new();
+    repository.write("VERSION", "0.0.0\n");
+    let parent = repository.commit("🎉 Begin project");
+    let branch = repository.git(["symbolic-ref", "HEAD"]);
+
+    let commit = create_impure_commit(
+        repository.path(),
+        Oid::from_str(&parent).unwrap(),
+        "🚧 Impure 0.0.1-pr.1",
+        "0.0.1-pr.1",
+        &[ReleaseFile::new("VERSION", "0.0.1-pr.1\n")],
+    )
+    .unwrap();
+
+    assert_eq!(repository.head(), commit.to_string());
+    assert_eq!(repository.git(["rev-parse", &branch]), parent);
+    assert!(
+        !repository
+            .git_output(["symbolic-ref", "-q", "HEAD"])
+            .status
+            .success()
+    );
+    assert_eq!(repository.version_at("HEAD"), "0.0.1-pr.1");
+
+    // HEAD must still be where the commit was built.
+    let error = create_impure_commit(
+        repository.path(),
+        Oid::from_str(&parent).unwrap(),
+        "🚧 Impure 0.0.1-pr.2",
+        "0.0.1-pr.2",
+        &[ReleaseFile::new("VERSION", "0.0.1-pr.2\n")],
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, ReleaseCommitError::HeadMoved { .. }),
+        "{error}"
+    );
+    assert_eq!(repository.head(), commit.to_string());
 }

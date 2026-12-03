@@ -1156,7 +1156,7 @@ fn an_impure_declaration_never_produces_a_release() {
     for command in [&["plan"][..], &["prepare"], &["publish"]] {
         let stderr = failure(&presswerk_in(repository.path(), command));
         assert!(
-            stderr.contains("the declaration sets impure = true, so it can never produce a release; only `presswerk publish --impure` may use it"),
+            stderr.contains("the declaration sets impure = true, so it can never produce a release; only `presswerk prepare --impure` and `presswerk publish --impure` may use it"),
             "{command:?}: {stderr}"
         );
     }
@@ -1522,6 +1522,597 @@ fn publish_impure_refuses_a_version_with_a_release_tag_of_the_default_declaratio
     let stderr = publish("0.1.0-main.2");
     assert!(
         stderr.contains("the release tag snap-0.1.0-main.2 exists"),
+        "{stderr}"
+    );
+}
+
+/// A flake whose profiles share the version files `Cargo.toml`, `Cargo.lock`, and the PEP 440
+/// `pyproject.toml`: `presswerk.default` releases, `presswerk.main` publishes an OCI image only
+/// with `--impure`, and `presswerk.python` declares nothing but the PEP 440 file.
+const IMPURE_PREPARE_FLAKE: &str = r#"{
+  outputs = { self }:
+    let
+      base = {
+        schemaVersion = 0;
+        version = (builtins.fromTOML (builtins.readFile (self + "/Cargo.toml"))).package.version;
+        stable = false;
+        versionFiles = [
+          { path = "Cargo.toml"; toml = "package.version"; }
+          { path = "Cargo.lock"; cargoLock = "example"; }
+          { path = "pyproject.toml"; toml = "project.version"; spelling = "pep440"; }
+        ];
+        tag.format = "v{version}";
+        analyzer = {
+          convention = "gitmoji";
+          gitmoji.catalog = {};
+        };
+        changelog.path = "CHANGELOG.md";
+      };
+    in
+    {
+      presswerk.default = base // {
+        publishers."github-release".default = {
+          apiUrl = "https://api.github.com";
+          repository = "owner/project";
+          token.env = "GITHUB_TOKEN";
+        };
+      };
+      presswerk.main = base // {
+        impure = true;
+        tag.format = "snap-{version}";
+        publishers."oci-image".image = {
+          repository = "ghcr.io/owner/project";
+          platforms."linux/amd64" = "/nix/store/00000000000000000000000000000000-image.tar.gz";
+          tags = [];
+          aliases = [ "{var.channel}" ];
+          username.env = "REGISTRY_USERNAME";
+          password.env = "REGISTRY_TOKEN";
+        };
+      };
+      presswerk.python = base // {
+        impure = true;
+        versionFiles = [
+          { path = "pyproject.toml"; toml = "project.version"; spelling = "pep440"; }
+        ];
+        publishers = {};
+      };
+    };
+}
+"#;
+
+/// A version as `version describe` gives it, which PEP 440 can spell.
+const DESCRIBED: &str = "0.0.1-pr7.1796304193.g0123456789abcdef0123456789abcdef01234567";
+/// The same with the label of the profile `main`.
+const DESCRIBED_MAIN: &str = "0.0.1-main.1796304193.g0123456789abcdef0123456789abcdef01234567";
+
+fn impure_prepare_repository() -> GitRepo {
+    let repository = GitRepo::new();
+    write_cargo_version(&repository, "0.0.0");
+    repository.write(
+        "pyproject.toml",
+        "[project]\nname = \"example\"\nversion = \"0.0.0\"\n",
+    );
+    repository.write("flake.nix", IMPURE_PREPARE_FLAKE);
+    repository.write("flake.lock", LOCK_FILE);
+    repository.commit("🎉 Begin project");
+    repository
+}
+
+fn success(output: &Output) -> String {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn prepare_impure_commits_the_version_files_on_a_detached_head() {
+    let repository = impure_prepare_repository();
+    let branch = repository.git(["symbolic-ref", "HEAD"]);
+    let parent = repository.head();
+    let pep440 = presswerk::describe::pep440_spelling(&DESCRIBED.parse().unwrap()).unwrap();
+
+    let stdout = success(&presswerk_in(
+        repository.path(),
+        &["prepare", "--impure", "--version", DESCRIBED],
+    ));
+
+    let commit = repository.head();
+    assert!(
+        stdout.contains(&format!("Preparing impure {DESCRIBED} on {}", &parent[..7])),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!("pyproject.toml  0.0.0 -> {pep440}")),
+        "{stdout}"
+    );
+    assert!(stdout.contains("publish --impure HEAD"), "{stdout}");
+    // No branch moves; HEAD is detached at the new commit on top of the old HEAD.
+    assert_eq!(repository.git(["rev-parse", &branch]), parent);
+    assert!(
+        !repository
+            .git_output(["symbolic-ref", "-q", "HEAD"])
+            .status
+            .success()
+    );
+    assert_eq!(repository.git(["rev-parse", "HEAD^"]), parent);
+    assert_eq!(
+        repository.git(["log", "-1", "--format=%B"]),
+        format!("🚧 Impure {DESCRIBED}\n\nPresswerk-Impure: {DESCRIBED}")
+    );
+    assert_eq!(
+        repository.git(["log", "-1", "--format=%an <%ae>|%cn <%ce>"]),
+        "Presswerk Tests <presswerk@example.invalid>|Presswerk Tests <presswerk@example.invalid>"
+    );
+    // Only the version files change, each in its own spelling, with no changelog.
+    assert_eq!(
+        repository.git(["diff", "--name-only", &parent, &commit]),
+        "Cargo.lock\nCargo.toml\npyproject.toml"
+    );
+    assert!(
+        repository
+            .git(["show", "HEAD:Cargo.toml"])
+            .contains(&format!("version = \"{DESCRIBED}\""))
+    );
+    assert!(
+        repository
+            .git(["show", "HEAD:Cargo.lock"])
+            .contains(&format!("version = \"{DESCRIBED}\""))
+    );
+    assert!(
+        repository
+            .git(["show", "HEAD:pyproject.toml"])
+            .contains(&format!("version = \"{pep440}\""))
+    );
+    // The working tree and index match the commit.
+    assert_eq!(repository.git(["status", "--porcelain"]), "");
+}
+
+#[test]
+fn prepare_impure_takes_a_profile_and_its_subject_follows_the_analyzer() {
+    let repository = impure_prepare_repository();
+    let flake = IMPURE_PREPARE_FLAKE.replace(
+        r#"convention = "gitmoji";
+          gitmoji.catalog = {};"#,
+        r#"convention = "conventional";
+          conventional.catalog = {};"#,
+    );
+    repository.write("flake.nix", flake);
+    repository.commit("chore: use conventional commits");
+
+    success(&presswerk_in(
+        repository.path(),
+        &[
+            "prepare",
+            "--impure",
+            "-p",
+            "main",
+            "--version",
+            DESCRIBED_MAIN,
+        ],
+    ));
+
+    assert_eq!(
+        repository.git(["log", "-1", "--format=%s"]),
+        format!("chore(impure): {DESCRIBED_MAIN}")
+    );
+}
+
+#[test]
+fn prepare_impure_options_need_impure_and_a_version() {
+    let stderr = failure(&presswerk(&["prepare", "--impure"]));
+    assert!(stderr.contains("--version"), "{stderr}");
+    for option in [&["-p", "main"][..], &["--version", "1.0.0-pr.1"]] {
+        let mut arguments = vec!["prepare"];
+        arguments.extend(option);
+        let stderr = failure(&presswerk(&arguments));
+        assert!(stderr.contains("--impure"), "{option:?}: {stderr}");
+    }
+    for option in [&["--pre", "rc"][..], &["--trust-predecessor", "v1=abc"]] {
+        let mut arguments = vec!["prepare", "--impure", "--version", "1.0.0-pr.1"];
+        arguments.extend(option);
+        let stderr = failure(&presswerk(&arguments));
+        assert!(
+            stderr.contains("cannot be used with"),
+            "{option:?}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn prepare_impure_checks_the_version_like_publish_impure() {
+    let repository = impure_prepare_repository();
+    let prepare = |arguments: &[&str]| {
+        let mut all = vec!["prepare", "--impure"];
+        all.extend(arguments);
+        failure(&presswerk_in(repository.path(), &all))
+    };
+    let parent = repository.head();
+
+    let stderr = prepare(&["--version", "0.1.0"]);
+    assert!(stderr.contains("must be a pre-release"), "{stderr}");
+    let stderr = prepare(&["--version", "0.1.0-rc.1"]);
+    assert!(stderr.contains("which `prepare --pre` uses"), "{stderr}");
+    let stderr = prepare(&["--version", "latest"]);
+    assert!(stderr.contains("is no SemVer version"), "{stderr}");
+    // A release tag in the format of the profile or of presswerk.default.
+    repository.git(["tag", "v0.1.0-main.1"]);
+    let stderr = prepare(&["-p", "main", "--version", "0.1.0-main.1"]);
+    assert!(
+        stderr.contains("the release tag v0.1.0-main.1 exists"),
+        "{stderr}"
+    );
+    repository.git(["tag", "snap-0.1.0-main.2"]);
+    let stderr = prepare(&["-p", "main", "--version", "0.1.0-main.2"]);
+    assert!(
+        stderr.contains("the release tag snap-0.1.0-main.2 exists"),
+        "{stderr}"
+    );
+    // PEP 440 spells only a version of `version describe`.
+    let stderr = prepare(&["--version", "0.1.0-pr.1"]);
+    assert!(
+        stderr.contains(
+            "pyproject.toml spells the version in PEP 440, which has no spelling for 0.1.0-pr.1"
+        ),
+        "{stderr}"
+    );
+    // A profile of PEP 440 files alone carries no SemVer version to publish.
+    let stderr = prepare(&["-p", "python", "--version", DESCRIBED]);
+    assert!(
+        stderr.contains("every version file of profile \"python\" spells the version in PEP 440"),
+        "{stderr}"
+    );
+    // Local changes in a version file stay.
+    repository.write(
+        "pyproject.toml",
+        "[project]\nname = \"example\"\nversion = \"0.0.0\"\n# local\n",
+    );
+    let stderr = prepare(&["--version", DESCRIBED]);
+    assert!(
+        stderr.contains("local changes in pyproject.toml would be overwritten"),
+        "{stderr}"
+    );
+
+    assert_eq!(repository.head(), parent);
+    assert!(
+        repository
+            .git_output(["symbolic-ref", "-q", "HEAD"])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn prepare_impure_works_in_a_shallow_clone() {
+    let origin = impure_prepare_repository();
+    origin.write("more", "changed\n");
+    origin.commit("🐛 Fix a bug");
+    let clone = shallow_clone(&origin);
+    // The clone is a repository of this test, so it gets the test identity.
+    for (key, value) in [
+        ("user.name", "Presswerk Tests"),
+        ("user.email", "presswerk@example.invalid"),
+        ("commit.gpgSign", "false"),
+    ] {
+        let status = Command::new("git")
+            .args(["config", key, value])
+            .current_dir(clone.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    success(&presswerk_in(
+        clone.path(),
+        &["prepare", "--impure", "--version", DESCRIBED],
+    ));
+
+    let output = Command::new("git")
+        .args(["show", "HEAD:Cargo.toml"])
+        .current_dir(clone.path())
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&output.stdout).contains(DESCRIBED));
+}
+
+#[test]
+fn an_impure_commit_is_refused_by_everything_but_publish_impure() {
+    let repository = impure_prepare_repository();
+    success(&presswerk_in(
+        repository.path(),
+        &["prepare", "--impure", "--version", DESCRIBED],
+    ));
+    for command in [&["plan"][..], &["prepare"], &["publish"]] {
+        let stderr = failure(&presswerk_in(repository.path(), command));
+        assert!(
+            stderr.contains(&format!(
+                "is a local commit of `prepare --impure` for version {DESCRIBED}"
+            )),
+            "{command:?}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn publish_impure_takes_the_version_of_an_impure_commit() {
+    let repository = impure_prepare_repository();
+    let version = DESCRIBED_MAIN;
+    success(&presswerk_in(
+        repository.path(),
+        &["prepare", "--impure", "-p", "main", "--version", version],
+    ));
+    let publish = |arguments: &[&str]| {
+        let mut all = vec!["publish", "--impure", "-p", "main", "--var", "channel=edge"];
+        all.extend(arguments);
+        failure(&presswerk_in(repository.path(), &all))
+    };
+
+    // Without --version, the run gets to the last check before any write.
+    let stderr = publish(&[]);
+    assert!(
+        stderr.contains("for publishers.oci-image.image.password is not set"),
+        "{stderr}"
+    );
+    let stderr = publish(&["--version", version]);
+    assert!(
+        stderr.contains("for publishers.oci-image.image.password is not set"),
+        "{stderr}"
+    );
+    let stderr = publish(&["--version", "0.0.1-main.2"]);
+    assert!(
+        stderr.contains(&format!(
+            "--version 0.0.1-main.2 differs from version {DESCRIBED_MAIN} that `prepare --impure` committed"
+        )),
+        "{stderr}"
+    );
+}
+
+/// Like the release module, the flake reads the version only from `pyproject.toml`, so a PEP 440
+/// development release there leaves no version, though `Chart.yaml`, a regex file the flake does
+/// not read, spells it in SemVer.
+const UNREADABLE_SEMVER_FLAKE: &str = r#"{
+  outputs = { self }:
+    let
+      spelled = (builtins.fromTOML (builtins.readFile (self + "/pyproject.toml"))).project.version;
+    in
+    {
+      presswerk.default = {
+        schemaVersion = 0;
+        version =
+          if builtins.match ".*[.]dev.*" spelled != null
+          then throw "pyproject.toml carries a PEP 440 development version, which defines no version"
+          else spelled;
+        stable = false;
+        versionFiles = [
+          { path = "pyproject.toml"; toml = "project.version"; spelling = "pep440"; }
+          { path = "Chart.yaml"; regex = "^version: (?<version>.+)$"; }
+        ];
+        tag.format = "v{version}";
+        analyzer = {
+          convention = "gitmoji";
+          gitmoji.catalog = {};
+        };
+        changelog.path = "CHANGELOG.md";
+        publishers = {};
+      };
+    };
+}
+"#;
+
+#[test]
+fn prepare_impure_refuses_a_commit_whose_flake_reads_no_version() {
+    let repository = GitRepo::new();
+    repository.write(
+        "pyproject.toml",
+        "[project]\nname = \"example\"\nversion = \"0.0.0\"\n",
+    );
+    repository.write("Chart.yaml", "name: example\nversion: 0.0.0\n");
+    repository.write("flake.nix", UNREADABLE_SEMVER_FLAKE);
+    repository.write("flake.lock", LOCK_FILE);
+    let parent = repository.commit("🎉 Begin project");
+    let branch = repository.git(["symbolic-ref", "HEAD"]);
+
+    let stderr = failure(&presswerk_in(
+        repository.path(),
+        &["prepare", "--impure", "--version", DESCRIBED],
+    ));
+
+    assert!(
+        stderr.contains(&format!(
+            "the flake of the prepared commit does not evaluate, so it cannot be built or published; HEAD stays at {}",
+            &parent[..7]
+        )),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("pyproject.toml holds the PEP 440 development release"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("it does not read regex files"), "{stderr}");
+    assert_eq!(repository.head(), parent);
+    assert_eq!(repository.git(["symbolic-ref", "HEAD"]), branch);
+    assert_eq!(repository.git(["status", "--porcelain"]), "");
+    assert_eq!(
+        std::fs::read_to_string(repository.path().join("Chart.yaml")).unwrap(),
+        "name: example\nversion: 0.0.0\n"
+    );
+}
+
+/// `presswerk.default` reads its version from `Cargo.toml` and `VERSION`, which must agree; the
+/// profile `snapshot` declares only `Cargo.toml`, so `prepare --impure -p snapshot` leaves them
+/// apart.
+const DEFAULT_READS_MORE_FLAKE: &str = r#"{
+  outputs = { self }:
+    let
+      read = path: builtins.readFile (self + "/${path}");
+      cargo = (builtins.fromTOML (read "Cargo.toml")).package.version;
+      plain = builtins.head (builtins.split "\n" (read "VERSION"));
+      base = {
+        schemaVersion = 0;
+        version = cargo;
+        stable = false;
+        versionFiles = [ { path = "Cargo.toml"; toml = "package.version"; } ];
+        tag.format = "snap-{version}";
+        analyzer = {
+          convention = "gitmoji";
+          gitmoji.catalog = {};
+        };
+        changelog.path = "CHANGELOG.md";
+        publishers = {};
+      };
+    in
+    {
+      presswerk.default = base // {
+        version = if cargo == plain then cargo else throw "Cargo.toml has ${cargo}, but VERSION has ${plain}";
+        versionFiles = base.versionFiles ++ [ { path = "VERSION"; plain = { }; } ];
+        tag.format = "v{version}";
+      };
+      presswerk.snapshot = base // { impure = true; };
+    };
+}
+"#;
+
+#[test]
+fn prepare_impure_checks_the_release_tags_of_the_prepared_commit() {
+    let repository = GitRepo::new();
+    write_cargo_version(&repository, "0.0.0");
+    repository.write("VERSION", "0.0.0\n");
+    repository.write("flake.nix", DEFAULT_READS_MORE_FLAKE);
+    repository.write("flake.lock", LOCK_FILE);
+    let parent = repository.commit("🎉 Begin project");
+    let branch = repository.git(["symbolic-ref", "HEAD"]);
+
+    let stderr = failure(&presswerk_in(
+        repository.path(),
+        &[
+            "prepare",
+            "--impure",
+            "-p",
+            "snapshot",
+            "--version",
+            "0.0.1-snap.1",
+        ],
+    ));
+
+    assert!(
+        stderr.contains(&format!(
+            "`publish --impure` could not publish the prepared commit; HEAD stays at {}",
+            &parent[..7]
+        )),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("could not read presswerk.default for its release tags"),
+        "{stderr}"
+    );
+    assert_eq!(repository.head(), parent);
+    assert_eq!(repository.git(["symbolic-ref", "HEAD"]), branch);
+    assert_eq!(repository.git(["status", "--porcelain"]), "");
+}
+
+#[test]
+fn prepare_impure_refuses_a_commit_whose_flake_declares_another_version() {
+    let repository = GitRepo::new();
+    write_cargo_version(&repository, "0.0.0");
+    // The version is set explicitly instead of read from the version files.
+    repository.write(
+        "flake.nix",
+        RELEASE_FLAKE.replace(
+            r#"(builtins.fromTOML (builtins.readFile (self + "/Cargo.toml"))).package.version"#,
+            r#""0.0.0""#,
+        ),
+    );
+    repository.write("flake.lock", LOCK_FILE);
+    let parent = repository.commit("🎉 Begin project");
+    let branch = repository.git(["symbolic-ref", "HEAD"]);
+
+    let stderr = failure(&presswerk_in(
+        repository.path(),
+        &["prepare", "--impure", "--version", "0.0.1-pr.1"],
+    ));
+
+    assert!(
+        stderr.contains(&format!(
+            "the flake of the prepared commit declares version 0.0.0, not 0.0.1-pr.1, so `publish --impure` could not publish it; HEAD stays at {}",
+            &parent[..7]
+        )),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("The profile sets `version` explicitly"),
+        "{stderr}"
+    );
+    assert_eq!(repository.head(), parent);
+    assert_eq!(repository.git(["symbolic-ref", "HEAD"]), branch);
+    assert_eq!(repository.git(["status", "--porcelain"]), "");
+}
+
+#[test]
+fn plan_prepare_and_publish_fail_for_a_revision_that_names_no_commit() {
+    let repository = impure_prepare_repository();
+    let stderr = failure(&presswerk_in(repository.path(), &["publish", "v9.9.9"]));
+    assert!(stderr.contains("resolve Git revision:"), "{stderr}");
+    // An unborn HEAD names no commit either.
+    let empty = GitRepo::new();
+    for command in [&["plan"][..], &["prepare"], &["publish"]] {
+        let stderr = failure(&presswerk_in(empty.path(), command));
+        assert!(
+            stderr.contains("resolve Git revision:"),
+            "{command:?}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn the_impure_trailer_counts_in_a_message_that_is_not_utf8() {
+    let repository = impure_prepare_repository();
+    success(&presswerk_in(
+        repository.path(),
+        &[
+            "prepare",
+            "--impure",
+            "-p",
+            "main",
+            "--version",
+            DESCRIBED_MAIN,
+        ],
+    ));
+    // The same commit with a Latin-1 subject, as Git writes it with `i18n.commitEncoding=latin1`.
+    let mut message = b"\xe9 Impure build\n\n".to_vec();
+    message.extend(format!("Presswerk-Impure: {DESCRIBED_MAIN}\n").bytes());
+    let file = repository.path().join(".git/latin1-message");
+    std::fs::write(&file, message).unwrap();
+    let commit = repository.git([
+        "-c",
+        "i18n.commitEncoding=latin1",
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        "HEAD^",
+        "-F",
+        file.to_str().unwrap(),
+    ]);
+    repository.git(["checkout", "--quiet", "--detach", &commit]);
+    assert!(
+        std::str::from_utf8(&repository.git_output(["cat-file", "commit", "HEAD"]).stdout).is_err()
+    );
+
+    for command in [&["plan"][..], &["prepare"], &["publish"]] {
+        let stderr = failure(&presswerk_in(repository.path(), command));
+        assert!(
+            stderr.contains("is a local commit of `prepare --impure`"),
+            "{command:?}: {stderr}"
+        );
+    }
+    // `publish --impure` takes the version from the trailer and gets to its last check.
+    let stderr = failure(&presswerk_in(
+        repository.path(),
+        &["publish", "--impure", "-p", "main", "--var", "channel=edge"],
+    ));
+    assert!(
+        stderr.contains("for publishers.oci-image.image.password is not set"),
         "{stderr}"
     );
 }

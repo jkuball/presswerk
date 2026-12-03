@@ -38,8 +38,9 @@ pub struct ReleaseDeclaration {
     /// CLI checks it against Git.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trusted_predecessor: Option<DeclaredTrustedPredecessor>,
-    /// Whether the declaration is only for `publish --impure`. Every other command refuses it,
-    /// so it can never produce a release. Declarations without the option omit it.
+    /// Whether the declaration is only for `prepare --impure` and `publish --impure`. `plan`,
+    /// `prepare`, and `publish` without `--impure` refuse it, so it can never produce a release;
+    /// `version describe` still reads it. Declarations without the option omit it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub impure: bool,
 }
@@ -54,7 +55,7 @@ pub enum Purity {
         variables: BTreeMap<String, String>,
     },
     /// Reads any declaration, an impure-only one too, for commands that never publish, such as
-    /// `version describe`. The publishers stay as declared, placeholders included, and are not
+    /// `version describe` and `prepare --impure`. The publishers stay as declared, placeholders included, and are not
     /// validated, since no value of a placeholder is known.
     Inspect,
 }
@@ -561,7 +562,8 @@ pub enum DeclarationError {
     IncompatibleUnstableSchema(serde_json::Error),
     InvalidDeclaration(serde_json::Error),
     Invalid(String),
-    /// The declaration sets `impure = true`, so only `publish --impure` may read it.
+    /// The declaration sets `impure = true`, so only `prepare --impure`, `publish --impure`, and
+    /// commands that only read it may use it.
     ImpureOnly,
 }
 
@@ -584,7 +586,7 @@ impl fmt::Display for DeclarationError {
             Self::InvalidDeclaration(error) => write!(formatter, "invalid declaration: {error}"),
             Self::Invalid(message) => formatter.write_str(message),
             Self::ImpureOnly => formatter.write_str(
-                "the declaration sets impure = true, so it can never produce a release; only `presswerk publish --impure` may use it",
+                "the declaration sets impure = true, so it can never produce a release; only `presswerk prepare --impure` and `presswerk publish --impure` may use it",
             ),
         }
     }

@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- ✨ `prepare --impure --version <version>` writes the version files of a profile into a local
+  commit that `publish --impure` publishes without `--version`.
+
 ## [0.25.0] - 2026-12-03
 
 - ✨ Under `publish --impure`, an npm upload now carries a throwaway dist-tag and Presswerk then

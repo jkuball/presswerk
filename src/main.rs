@@ -3,7 +3,7 @@ use clap::{CommandFactory, Parser};
 use presswerk::analysis::GitCliffAnalyzer;
 use presswerk::cli::{Cli, Command, VersionCommand};
 use presswerk::describe::{DescribeOptions, describe};
-use presswerk::impure::{ImpureRequest, publish_impure};
+use presswerk::impure::{ImpureRequest, prepare_impure, publish_impure};
 use presswerk::preparation::{
     ReleasePlan, build_head_preparation_plan, build_head_release_plan, is_worktree_dirty,
     prepare_release, render_plan,
@@ -79,8 +79,49 @@ fn run() -> Result<bool> {
             out!("{}", render_plan(&plan));
         }
         Command::Prepare {
+            impure: true,
+            profile,
+            version,
+            ..
+        } => {
+            let dirty = is_worktree_dirty(".")?;
+            let version = version.expect("clap requires --version with --impure");
+            let prepared = prepare_impure(".", &profile, &version)?;
+            let parent = short_commit_id(prepared.parent);
+            if dirty {
+                errln!(
+                    "warning: working tree is dirty; preparing HEAD ({parent}) without local changes"
+                );
+            }
+            outln!("Preparing impure {} on {parent}", prepared.version);
+            let mut rows: Vec<[String; 3]> = prepared
+                .version_files
+                .iter()
+                .map(|(path, before, after)| {
+                    let change = match before {
+                        Some(before) => format!("{before} -> {after}"),
+                        None => after.clone(),
+                    };
+                    ["version".into(), path.clone(), change]
+                })
+                .collect();
+            let commit = short_commit_id(prepared.commit);
+            rows.push(["commit".into(), commit.clone(), prepared.subject.clone()]);
+            out!("{}", render_steps(&rows));
+            outln!(
+                "HEAD is detached at {commit}. Build it and run `presswerk publish --impure{} HEAD`; never push this commit.",
+                if profile == "default" {
+                    String::new()
+                } else {
+                    format!(" -p {profile}")
+                }
+            );
+        }
+        Command::Prepare {
             pre,
             trust_predecessor,
+            impure: false,
+            ..
         } => {
             let dirty = is_worktree_dirty(".")?;
             let plan = build_head_preparation_plan(
@@ -342,6 +383,10 @@ fn render_steps(rows: &[[String; 3]]) -> String {
             format!("  {kind:<kind_width$}  {target:<target_width$}  {status}\n")
         })
         .collect()
+}
+
+fn short_commit_id(commit: git2::Oid) -> String {
+    short_commit(&commit.to_string()).to_owned()
 }
 
 fn short_commit(commit: &str) -> &str {

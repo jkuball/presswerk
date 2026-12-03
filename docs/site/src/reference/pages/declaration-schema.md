@@ -87,11 +87,12 @@ Every field is required unless noted otherwise, and unknown fields are rejected.
   Claim keys and the fields that a publisher's reference names may contain a `{var.<key>}`
   placeholder, which only `presswerk publish --impure --var <key>=<value>` fills, and a placeholder
   in any other field fails it. `plan`, `prepare`, and `publish` without `--impure` refuse every
-  placeholder; `version describe` reads no publisher. A
+  placeholder; `version describe` and `prepare --impure` read no publisher. A
   publisher with `enable = false` in the release options is left out, together with the `after`
   edges that name it.
 - `impure`: optional, and present only as `true`. The declaration is only for
-  `presswerk publish --impure`, and every other command refuses it.
+  `presswerk prepare --impure` and `presswerk publish --impure`. `plan`, `prepare`, and `publish`
+  without `--impure` refuse it; `version describe` still reads it.
 - `trustedPredecessor`: optional, and present only when declared. The previous release the CLI
   trusts without reading its declaration, with its `tag` and the full hexadecimal `commit` SHA
   that tag points to.

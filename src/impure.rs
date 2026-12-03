@@ -7,17 +7,31 @@
 //! inputs changes nothing and different bytes under the same version fail. The version is a
 //! SemVer pre-release that no release can take: its first identifier is none of those that
 //! `prepare --pre` uses, and no release tag carries it.
+//!
+//! `presswerk prepare --impure` writes such a version into the version files of a profile and
+//! commits them locally, with `HEAD` detached at the commit, so a build of that commit carries
+//! the version that `publish --impure` then publishes.
 
-use crate::declaration::Purity;
+use crate::declaration::{Purity, ReleaseDeclaration, Spelling, Tag};
+use crate::describe::pep440_spelling;
 use crate::evaluation::{DEFAULT_PROFILE, EvaluationError, ReleaseDeclarationEvaluator};
 use crate::pep440;
+use crate::preparation::{
+    GitSourceTree, check_out_release_files, locally_changed_release_files, read_required_text,
+    write_version_files,
+};
 use crate::prerelease::PreReleaseIdentifier;
 use crate::publication::{
     Progress, PublicationError, PublishEvent, PublishReport, Release, check_secrets,
     fetch_artifacts, run_publishers,
 };
 use crate::publishers::{EmbeddedVersion, ReplacedArtifact, Session, check_claims};
+use crate::release_commit::{
+    IMPURE_TRAILER, detach_head, impure_subject, impure_version_of, write_impure_commit,
+};
+use anyhow::{Context as _, bail};
 use clap::ValueEnum;
+use git2::{Oid, Repository};
 use semver::Version;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -75,6 +89,7 @@ pub fn publish_impure(
         impure: true,
         ..Session::for_declaration(&declaration)
     };
+    let given_version = with_prepared_version(repository_path, evaluated.commit, given_version)?;
 
     let mut embedded = Vec::new();
     for (address, files) in &artifacts {
@@ -96,33 +111,13 @@ pub fn publish_impure(
         embedded.extend(versions);
     }
     let version = resolve_version(given_version.as_ref(), &embedded)?;
-    // A release may be tagged in the format of `presswerk.default` rather than the profile's.
-    let mut formats = vec![declaration.tag.clone()];
-    if request.profile != DEFAULT_PROFILE {
-        match ReleaseDeclarationEvaluator::new()
-            .allow_shallow()
-            .with_purity(Purity::Inspect)
-            // The commit of the profile, so both formats come from one snapshot even if the
-            // revision moves meanwhile.
-            .evaluate(repository_path, &evaluated.commit.to_string())
-        {
-            Ok(default) if default.declaration.tag != declaration.tag => {
-                formats.push(default.declaration.tag);
-            }
-            Ok(_) | Err(EvaluationError::MissingDeclaration(_)) => {}
-            Err(error) => {
-                return Err(PublicationError::new(format!(
-                    "could not read presswerk.default for its release tags: {error}"
-                )));
-            }
-        }
-    }
-    for format in &formats {
-        let tag = format
-            .render(&version)
-            .map_err(|error| PublicationError::new(error.to_string()))?;
-        refuse_release_tag(repository_path, &tag, &version)?;
-    }
+    refuse_released_version(
+        repository_path,
+        evaluated.commit,
+        &request.profile,
+        &declaration.tag,
+        &version,
+    )?;
 
     let publishers = declaration
         .publishers
@@ -185,6 +180,277 @@ pub fn publish_impure(
             .zip(outcomes)
             .map(|(publisher, outcome)| (publisher.name, outcome))
             .collect(),
+    })
+}
+
+/// The version of `--version`, or else that of the `Presswerk-Impure` trailer that
+/// `prepare --impure` gave `commit`. If both are given, they must agree.
+fn with_prepared_version(
+    repository_path: &Path,
+    commit: Oid,
+    given: Option<Version>,
+) -> Result<Option<Version>, PublicationError> {
+    let repository = open_repository(repository_path)?;
+    let found = repository.find_commit(commit).map_err(|error| {
+        PublicationError::new(format!("could not read commit {commit}: {error}"))
+    })?;
+    let Some(prepared) =
+        impure_version_of(&found).map_err(|error| PublicationError::new(error.to_string()))?
+    else {
+        return Ok(given);
+    };
+    let prepared = Version::parse(&prepared).map_err(|error| {
+        PublicationError::new(format!(
+            "the {IMPURE_TRAILER} trailer of {commit} names {prepared:?}, which is no SemVer version: {error}"
+        ))
+    })?;
+    match given {
+        Some(given) if given != prepared => Err(PublicationError::new(format!(
+            "--version {given} differs from version {prepared} that `prepare --impure` committed in {commit}"
+        ))),
+        _ => Ok(Some(prepared)),
+    }
+}
+
+/// Fails if `version` is a release: its tag in the format of the profile's `tag`, or of
+/// `presswerk.default`'s, exists. `prepare --impure` and `publish --impure` share this check, so
+/// whatever the one writes, the other publishes.
+fn refuse_released_version(
+    repository_path: &Path,
+    commit: Oid,
+    profile: &str,
+    tag: &Tag,
+    version: &Version,
+) -> Result<(), PublicationError> {
+    // A release may be tagged in the format of `presswerk.default` rather than the profile's.
+    let mut formats = vec![tag.clone()];
+    if profile != DEFAULT_PROFILE {
+        match ReleaseDeclarationEvaluator::new()
+            .allow_shallow()
+            .with_purity(Purity::Inspect)
+            // The commit of the profile, so both formats come from one snapshot even if the
+            // revision moves meanwhile.
+            .evaluate(repository_path, &commit.to_string())
+        {
+            Ok(default) if default.declaration.tag != *tag => {
+                formats.push(default.declaration.tag);
+            }
+            Ok(_) | Err(EvaluationError::MissingDeclaration(_)) => {}
+            Err(error) => {
+                return Err(PublicationError::new(format!(
+                    "could not read presswerk.default for its release tags: {error}"
+                )));
+            }
+        }
+    }
+    for format in &formats {
+        let tag = format
+            .render(version)
+            .map_err(|error| PublicationError::new(error.to_string()))?;
+        refuse_release_tag(repository_path, &tag, version)?;
+    }
+    Ok(())
+}
+
+/// `version` as a file with `spelling` writes it for an impure build: PEP 440 only knows the
+/// versions of `version describe`, as `<base>.dev<N>`.
+fn impure_spelling(path: &str, spelling: Spelling, version: &Version) -> anyhow::Result<String> {
+    match spelling {
+        Spelling::Semver => Ok(version.to_string()),
+        Spelling::Pep440 => pep440_spelling(version).with_context(|| {
+            format!(
+                "{path} spells the version in PEP 440, which has no spelling for {version}; give a version of `presswerk version describe`, of the form <base>-<label>.<seconds>.g<sha>"
+            )
+        }),
+    }
+}
+
+/// What `prepare --impure` committed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImpurePreparation {
+    /// The commit it built on, `HEAD` before.
+    pub parent: Oid,
+    /// The new commit, where `HEAD` is detached now.
+    pub commit: Oid,
+    pub version: Version,
+    pub subject: String,
+    /// Each version file with its version before and after, in its spelling; the version before
+    /// is `None` for a file that carries none, such as a badge.
+    pub version_files: Vec<(String, Option<String>, String)>,
+}
+
+/// Writes `version` into the version files that `profile` declares at `HEAD`, each in its own
+/// spelling, and commits them on `HEAD`, which is then detached at the new commit. It needs no
+/// history, so it works in a shallow clone, and writes nothing but the version files.
+pub fn prepare_impure(
+    repository_path: impl AsRef<Path>,
+    profile: &str,
+    version: &str,
+) -> anyhow::Result<ImpurePreparation> {
+    let repository_path = repository_path.as_ref();
+    validate_profile(profile)?;
+    let version = Version::parse(version)
+        .map_err(|error| anyhow::anyhow!("--version {version:?} is no SemVer version: {error}"))?;
+    let evaluated = ReleaseDeclarationEvaluator::new()
+        .allow_shallow()
+        // No publisher runs, so their placeholders need no values.
+        .with_profile(profile, Purity::Inspect)
+        .evaluate(repository_path, "HEAD")?;
+    let ReleaseDeclaration {
+        version_files,
+        tag,
+        analyzer,
+        ..
+    } = evaluated.declaration;
+    let version = resolve_version(Some(&version), &[])?;
+    refuse_released_version(repository_path, evaluated.commit, profile, &tag, &version)?;
+
+    let repository = Repository::open(repository_path).context("could not open Git repository")?;
+    let tree = repository
+        .find_commit(evaluated.commit)
+        .and_then(|commit| commit.tree())
+        .with_context(|| format!("could not read the tree of {}", evaluated.commit))?;
+    let source_tree = GitSourceTree {
+        repository: &repository,
+        tree: &tree,
+    };
+    let writers = version_files
+        .iter()
+        .map(|file| file.writer(&source_tree))
+        .collect::<Result<Vec<_>, _>>()?;
+    let carriers: Vec<_> = writers
+        .iter()
+        .filter(|writer| writer.reads_version())
+        .collect();
+    if carriers.is_empty() {
+        bail!(
+            "profile {profile:?} declares no version file that carries the version, so there is nothing to prepare"
+        );
+    }
+    if carriers
+        .iter()
+        .all(|writer| writer.spelling() == Spelling::Pep440)
+    {
+        bail!(
+            "every version file of profile {profile:?} spells the version in PEP 440, so none carries the SemVer version that `publish --impure` publishes; declare a SemVer version file as well, or build the Python package with the version of `presswerk version describe --format pep440`"
+        );
+    }
+
+    let pep440_files: Vec<&str> = writers
+        .iter()
+        .filter(|writer| writer.spelling() == Spelling::Pep440)
+        .map(|writer| writer.path())
+        .collect();
+    let mut reported = Vec::new();
+    for writer in &writers {
+        let before = if writer.reads_version() {
+            Some(writer.read_spelled(&read_required_text(&repository, &tree, writer.path())?)?)
+        } else {
+            None
+        };
+        let after = impure_spelling(writer.path(), writer.spelling(), &version)?;
+        reported.push((writer.path().to_owned(), before, after));
+    }
+    let files = write_version_files(&repository, &tree, &writers, |writer| {
+        impure_spelling(writer.path(), writer.spelling(), &version)
+    })?;
+
+    // Checked before the commit is written, and again right before the files are, since the
+    // evaluation in between can take long enough for someone to save or stage a version file.
+    let check_working_tree = || -> anyhow::Result<()> {
+        let changed = locally_changed_release_files(&repository, &files)?;
+        if !changed.is_empty() {
+            bail!(
+                "local changes in {} would be overwritten by the impure commit; commit or stash them first",
+                changed.join(", ")
+            );
+        }
+        Ok(())
+    };
+    check_working_tree()?;
+    let head = repository
+        .head()
+        .and_then(|head| head.peel_to_commit())
+        .context("could not read HEAD")?
+        .id();
+    if head != evaluated.commit {
+        bail!(
+            "HEAD moved while preparing: expected {}, found {head}",
+            evaluated.commit
+        );
+    }
+    let subject = impure_subject(&analyzer, &version.to_string());
+    let commit = write_impure_commit(
+        repository_path,
+        evaluated.commit,
+        &subject,
+        &version.to_string(),
+        &files,
+    )?;
+    // The flake reads the version from its own choice of files, which may not include those that
+    // still spell it in SemVer, such as a regex file next to a PEP 440 `pyproject.toml`. Only a
+    // commit whose profile declares the prepared version can be built and published, so nothing
+    // changes before its evaluation says so.
+    let prepared = ReleaseDeclarationEvaluator::new()
+        .allow_shallow()
+        .with_profile(profile, Purity::Inspect)
+        .evaluate(repository_path, &commit.to_string())
+        .with_context(|| {
+            let hint = if pep440_files.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " {} {} the PEP 440 development release {} there, which defines no version, so the flake needs another version file that it reads in SemVer, such as a Cargo manifest or a TOML, JSON, or plain file; it does not read regex files",
+                    pep440_files.join(", "),
+                    if pep440_files.len() == 1 { "holds" } else { "hold" },
+                    pep440_spelling(&version).unwrap_or_default()
+                )
+            };
+            format!(
+                "the flake of the prepared commit does not evaluate, so it cannot be built or published; HEAD stays at {}.{hint}",
+                crate::publication::short_oid(evaluated.commit),
+            )
+        })?;
+    if prepared.declaration.version != version {
+        bail!(
+            "the flake of the prepared commit declares version {}, not {version}, so `publish --impure` could not publish it; HEAD stays at {}. The profile sets `version` explicitly, such as with `lib.mkForce`, or reads it from a file that is not one of its version files; let it read the version from its version files",
+            prepared.declaration.version,
+            crate::publication::short_oid(evaluated.commit)
+        );
+    }
+    // `publish --impure` reads the release tags of the prepared commit, `presswerk.default`'s too,
+    // so that commit must pass the same check, not only its parent.
+    refuse_released_version(
+        repository_path,
+        commit,
+        profile,
+        &prepared.declaration.tag,
+        &version,
+    )
+    .with_context(|| {
+        format!(
+            "`publish --impure` could not publish the prepared commit; HEAD stays at {}",
+            crate::publication::short_oid(evaluated.commit)
+        )
+    })?;
+    check_working_tree()?;
+    detach_head(repository_path, evaluated.commit, commit)?;
+    check_out_release_files(&repository, &files)?;
+    Ok(ImpurePreparation {
+        parent: evaluated.commit,
+        commit,
+        version,
+        subject,
+        version_files: reported,
+    })
+}
+
+fn open_repository(repository_path: &Path) -> Result<Repository, PublicationError> {
+    Repository::open(repository_path).map_err(|error| {
+        PublicationError::new(format!(
+            "could not open Git repository {}: {error}",
+            repository_path.display()
+        ))
     })
 }
 
@@ -379,12 +645,7 @@ fn refuse_release_tag(
     tag: &str,
     version: &Version,
 ) -> Result<(), PublicationError> {
-    let repository = git2::Repository::open(repository_path).map_err(|error| {
-        PublicationError::new(format!(
-            "could not open Git repository {}: {error}",
-            repository_path.display()
-        ))
-    })?;
+    let repository = open_repository(repository_path)?;
     match repository.find_reference(&format!("refs/tags/{tag}")) {
         Ok(_) => Err(PublicationError::new(format!(
             "version {version} is released: the release tag {tag} exists, so an impure publication cannot take it"
