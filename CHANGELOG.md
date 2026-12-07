@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- ✨ `-v` shows more detail, for now what image executables print on stderr while `publish`
+  runs them.
 - 🐛 `publish` now shows what an image executable printed on stderr only when it fails, below
   the error.
 

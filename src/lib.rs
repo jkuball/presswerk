@@ -14,4 +14,5 @@ pub mod prerelease;
 pub mod publication;
 pub mod publishers;
 pub mod release_commit;
+pub mod verbosity;
 pub mod version;

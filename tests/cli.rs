@@ -161,6 +161,24 @@ fn publish_help_documents_the_optional_revision_and_options() {
 }
 
 #[test]
+fn verbose_is_accepted_before_and_after_a_command() {
+    for args in [
+        &["-v", "publish", "--help"][..],
+        &["publish", "--verbose", "--help"][..],
+    ] {
+        let output = presswerk(args);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+
+        assert!(output.status.success(), "{args:?}");
+        assert!(stdout.contains("-v, --verbose"), "{stdout}");
+        assert!(
+            stdout.contains("Show more detail about what Presswerk does"),
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
 fn plan_and_prepare_help_document_the_trusted_predecessor_boundary() {
     for command in ["plan", "prepare"] {
         let output = presswerk(&[command, "--help"]);

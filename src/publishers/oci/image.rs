@@ -818,9 +818,14 @@ impl Image {
                 .map_err(|error| failed(&format!("could not run the image executable: {error}")))?;
             // The executable inherits the environment, so its diagnostics could show a secret.
             // They are drained while stdout is read, so a noisy executable cannot block, and kept
-            // for the error in case it fails.
+            // for the error in case it fails, or with `-v` shown as they come.
             let stderr = child.stderr.take().expect("piped stderr");
-            let diagnostics = thread::spawn(move || collect_diagnostics(BufReader::new(stderr)));
+            let verbose = crate::verbosity::verbose();
+            let diagnostics = thread::spawn(move || {
+                let mut shown = io::stderr();
+                let sink = verbose.then_some(&mut shown as &mut dyn io::Write);
+                collect_diagnostics(BufReader::new(stderr), sink)
+            });
             let mut stdout = child.stdout.take().expect("piped stdout");
             let members = read(&mut stdout);
             drop(stdout);
@@ -1033,19 +1038,25 @@ fn image_command(path: &Path) -> Command {
 }
 
 /// Reads what an image executable prints on stderr, line by line, with every secret value
-/// replaced. It is shown only if the executable fails, so a successful run, such as one of
-/// `dockerTools.streamLayeredImage` with a line for every layer, does not interleave it with the
-/// report.
-fn collect_diagnostics(reader: impl io::BufRead) -> String {
+/// replaced. It is kept to be shown only if the executable fails, so a successful run, such as
+/// one of `dockerTools.streamLayeredImage` with a line for every layer, does not interleave it
+/// with the report. With a `sink`, for `-v`, each line goes there as it comes and nothing is kept.
+fn collect_diagnostics(reader: impl io::BufRead, mut sink: Option<&mut dyn io::Write>) -> String {
     let mut diagnostics = String::new();
     for line in reader.split(b'\n') {
         let Ok(line) = line else {
             break;
         };
-        diagnostics.push_str(&crate::publishers::shared::secrets::redact(
-            &String::from_utf8_lossy(&line),
-        ));
-        diagnostics.push('\n');
+        let line = crate::publishers::shared::secrets::redact(&String::from_utf8_lossy(&line));
+        match sink.as_mut() {
+            Some(sink) => {
+                let _ = writeln!(sink, "{line}");
+            }
+            None => {
+                diagnostics.push_str(&line);
+                diagnostics.push('\n');
+            }
+        }
     }
     diagnostics
 }
@@ -1798,8 +1809,17 @@ mod tests {
             )],
             |_| Some("presswerk-diagnostics-sentinel".into()),
         );
+        let diagnostics = &b"pushing with presswerk-diagnostics-sentinel\nsecond line"[..];
         assert_eq!(
-            collect_diagnostics(&b"pushing with presswerk-diagnostics-sentinel\nsecond line"[..]),
+            collect_diagnostics(diagnostics, None),
+            "pushing with [redacted]\nsecond line\n"
+        );
+
+        // With `-v`, they are shown as they come and not kept for the error.
+        let mut sink = Vec::new();
+        assert_eq!(collect_diagnostics(diagnostics, Some(&mut sink)), "");
+        assert_eq!(
+            String::from_utf8(sink).unwrap(),
             "pushing with [redacted]\nsecond line\n"
         );
     }
