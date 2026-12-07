@@ -1021,6 +1021,45 @@ fn a_failed_layer_upload_fails_the_image_without_writing_its_manifest() {
 }
 
 #[test]
+fn a_failed_layer_upload_shows_what_the_image_executable_printed() {
+    let registry = MockRegistry::start();
+    registry.fault(Fault::RejectUpload(3));
+    let directory = tempfile::tempdir().unwrap();
+    let archive = write(
+        directory.path(),
+        "many-layers.tar",
+        &docker_archive_with_layers("amd64", 8),
+    );
+    let image = executable(
+        directory.path(),
+        "stream",
+        &format!(
+            "#!/bin/sh\necho 'Creating layer 1 of the rejected image' >&2\ncat '{}'\n",
+            archive.display()
+        ),
+    );
+    let error = registry
+        .publisher(vec![("linux/amd64".into(), image)], &["{version}"], &[])
+        .publish(&release("1.0.0"), &Context::detached())
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("could not upload blob"), "{error}");
+    assert!(error.contains("HTTP 500"), "{error}");
+    assert!(
+        error.contains(":\nCreating layer 1 of the rejected image"),
+        "{error}"
+    );
+    assert_eq!(
+        error
+            .matches("Creating layer 1 of the rejected image")
+            .count(),
+        1,
+        "{error}"
+    );
+}
+
+#[test]
 fn a_deleted_tag_is_restored_without_uploading_blobs_again() {
     let registry = MockRegistry::start();
     let images = Images::new("hello");

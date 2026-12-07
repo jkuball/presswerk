@@ -777,17 +777,28 @@ impl Image {
         compression: Compression,
         put: &mut dyn FnMut(&Blob<'_>) -> Result<(), String>,
     ) -> Result<Self, String> {
-        Self::convert_owned(platform, path, compression, SPOOL_LIMIT, &mut |blob| {
-            put(&blob.borrowed())
-        })
+        let mut diagnostics = String::new();
+        Self::convert_owned(
+            platform,
+            path,
+            compression,
+            SPOOL_LIMIT,
+            &mut |blob| put(&blob.borrowed()),
+            &mut diagnostics,
+        )
+        .map_err(|error| with_diagnostics(error, &diagnostics))
     }
 
+    /// Like [`Image::convert`], but leaves what an image executable printed on stderr in
+    /// `diagnostics`, for the caller to put below whichever error ends the conversion: one that
+    /// pushes the blobs may fail with an upload error that comes after this returns.
     fn convert_owned(
         platform: &str,
         path: impl AsRef<Path>,
         compression: Compression,
         spool_limit: usize,
         put: &mut dyn FnMut(OwnedBlob) -> Result<(), String>,
+        diagnostics: &mut String,
     ) -> Result<Self, String> {
         let path = path.as_ref();
         let expected = Platform::parse(platform)?;
@@ -809,7 +820,7 @@ impl Image {
         }
         let mut read = |reader: &mut dyn Read| Members::read(reader, compression, spool_limit, put);
 
-        let (members, diagnostics) = if metadata.permissions().mode() & 0o111 != 0 {
+        let members = if metadata.permissions().mode() & 0o111 != 0 {
             let mut child = image_command(path)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -821,7 +832,7 @@ impl Image {
             // for the error in case it fails, or with `-v` shown as they come.
             let stderr = child.stderr.take().expect("piped stderr");
             let verbose = crate::verbosity::verbose();
-            let diagnostics = thread::spawn(move || {
+            let diagnostics_thread = thread::spawn(move || {
                 let mut shown = io::stderr();
                 let sink = verbose.then_some(&mut shown as &mut dyn io::Write);
                 collect_diagnostics(BufReader::new(stderr), sink)
@@ -830,8 +841,8 @@ impl Image {
             let members = read(&mut stdout);
             drop(stdout);
             let status = child.wait();
-            let diagnostics = diagnostics.join().unwrap_or_default();
-            let members = status.map_err(|error| failed(&error)).and_then(|status| {
+            *diagnostics = diagnostics_thread.join().unwrap_or_default();
+            status.map_err(|error| failed(&error)).and_then(|status| {
                 let members = members.map_err(read_failed)?;
                 if !status.success() {
                     return Err(failed(&format!(
@@ -839,8 +850,7 @@ impl Image {
                     )));
                 }
                 Ok(members)
-            });
-            (members, diagnostics)
+            })
         } else {
             let mut file = File::open(path).map_err(|error| failed(&error))?;
             let mut magic = [0; 4];
@@ -857,15 +867,13 @@ impl Image {
             } else {
                 read(&mut BufReader::new(file))
             };
-            (members.map_err(read_failed), String::new())
+            members.map_err(read_failed)
         };
 
-        members
-            .and_then(|members| {
-                Self::from_members(&expected, path, compression, &members, put)
-                    .map_err(|error| failed(&error))
-            })
-            .map_err(|error| with_diagnostics(error, &diagnostics))
+        members.and_then(|members| {
+            Self::from_members(&expected, path, compression, &members, put)
+                .map_err(|error| failed(&error))
+        })
     }
 
     fn from_members(
@@ -1306,6 +1314,7 @@ impl OciImagePublisher {
         platform: &Platform,
         path: &Path,
     ) -> Result<(Image, AssetStep), PublicationError> {
+        let mut diagnostics = String::new();
         let (image, mut pushed) = thread::scope(|scope| {
             let (available, ready) = mpsc::channel();
             let (results, completed) = mpsc::channel();
@@ -1364,6 +1373,7 @@ impl OciImagePublisher {
                     pending += 1;
                     Ok(())
                 },
+                &mut diagnostics,
             );
             drop(workers);
             while pending > 0 {
@@ -1376,7 +1386,10 @@ impl OciImagePublisher {
                 return Err(error);
             }
             Ok((image.map_err(PublicationError::new)?, pushed))
-        })?;
+        })
+        // An upload error is the one reported even when reading failed because of it, or when it
+        // comes after reading, so what the image executable printed goes below the chosen error.
+        .map_err(|error| error.map_message(|message| with_diagnostics(message, &diagnostics)))?;
         pushed |= self.registry.push_manifest(
             MANIFEST_MEDIA_TYPE,
             &image.manifest,
