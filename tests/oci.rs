@@ -346,6 +346,31 @@ fn a_failing_image_executable_shows_its_redacted_stderr_below_the_error() {
 }
 
 #[test]
+fn an_invalid_image_from_an_executable_shows_its_stderr() {
+    let directory = tempfile::tempdir().unwrap();
+    let archive = write(
+        directory.path(),
+        "image.tar",
+        &docker_archive("arm64", "hello"),
+    );
+    let image = executable(
+        directory.path(),
+        "stream",
+        &format!(
+            "#!/bin/sh\necho 'Adding manifests...' >&2\ncat '{}'\n",
+            archive.display()
+        ),
+    );
+    let error = convert("linux/amd64", &image, Compression::default())
+        .err()
+        .unwrap();
+    assert!(
+        error.ends_with("the image is built for linux/arm64, but is declared as linux/amd64:\nAdding manifests..."),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_failing_image_executable_without_stderr_keeps_its_error() {
     let directory = tempfile::tempdir().unwrap();
     let failing = executable(directory.path(), "failing", "#!/bin/sh\nexit 3\n");
