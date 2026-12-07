@@ -809,7 +809,7 @@ impl Image {
         }
         let mut read = |reader: &mut dyn Read| Members::read(reader, compression, spool_limit, put);
 
-        let members = if metadata.permissions().mode() & 0o111 != 0 {
+        let (members, diagnostics) = if metadata.permissions().mode() & 0o111 != 0 {
             let mut child = image_command(path)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -817,30 +817,32 @@ impl Image {
                 .spawn()
                 .map_err(|error| failed(&format!("could not run the image executable: {error}")))?;
             // The executable inherits the environment, so its diagnostics could show a secret.
-            // They are drained while stdout is read, so a noisy executable cannot block.
+            // They are drained while stdout is read, so a noisy executable cannot block, and kept
+            // for the error in case it fails.
             let stderr = child.stderr.take().expect("piped stderr");
-            let diagnostics = thread::spawn(move || {
-                forward_diagnostics(BufReader::new(stderr), &mut io::stderr())
-            });
+            let diagnostics = thread::spawn(move || collect_diagnostics(BufReader::new(stderr)));
             let mut stdout = child.stdout.take().expect("piped stdout");
             let members = read(&mut stdout);
             drop(stdout);
-            let status = child.wait().map_err(|error| failed(&error))?;
-            let _ = diagnostics.join();
-            let members = members.map_err(read_failed)?;
-            if !status.success() {
-                return Err(failed(&format!(
-                    "the image executable exited with {status}"
-                )));
-            }
-            members
+            let status = child.wait();
+            let diagnostics = diagnostics.join().unwrap_or_default();
+            let members = status.map_err(|error| failed(&error)).and_then(|status| {
+                let members = members.map_err(read_failed)?;
+                if !status.success() {
+                    return Err(failed(&format!(
+                        "the image executable exited with {status}"
+                    )));
+                }
+                Ok(members)
+            });
+            (members, diagnostics)
         } else {
             let mut file = File::open(path).map_err(|error| failed(&error))?;
             let mut magic = [0; 4];
             let count = read_prefix(&mut file, &mut magic).map_err(|error| failed(&error))?;
             let magic = &magic[..count];
             file.rewind().map_err(|error| failed(&error))?;
-            if magic.starts_with(&[0x1f, 0x8b]) {
+            let members = if magic.starts_with(&[0x1f, 0x8b]) {
                 read(&mut flate2::read::GzDecoder::new(BufReader::new(file)))
             } else if magic == [0x28, 0xb5, 0x2f, 0xfd] {
                 match zstd::Decoder::new(file) {
@@ -849,12 +851,16 @@ impl Image {
                 }
             } else {
                 read(&mut BufReader::new(file))
-            }
-            .map_err(read_failed)?
+            };
+            (members.map_err(read_failed), String::new())
         };
 
-        Self::from_members(&expected, path, compression, &members, put)
-            .map_err(|error| failed(&error))
+        members
+            .and_then(|members| {
+                Self::from_members(&expected, path, compression, &members, put)
+                    .map_err(|error| failed(&error))
+            })
+            .map_err(|error| with_diagnostics(error, &diagnostics))
     }
 
     fn from_members(
@@ -1026,15 +1032,32 @@ fn image_command(path: &Path) -> Command {
     command
 }
 
-/// Copies what an image executable prints on stderr to `sink`, line by line, with every secret
-/// value replaced.
-fn forward_diagnostics(reader: impl io::BufRead, sink: &mut dyn io::Write) {
+/// Reads what an image executable prints on stderr, line by line, with every secret value
+/// replaced. It is shown only if the executable fails, so a successful run, such as one of
+/// `dockerTools.streamLayeredImage` with a line for every layer, does not interleave it with the
+/// report.
+fn collect_diagnostics(reader: impl io::BufRead) -> String {
+    let mut diagnostics = String::new();
     for line in reader.split(b'\n') {
         let Ok(line) = line else {
-            return;
+            break;
         };
-        let line = crate::publishers::shared::secrets::redact(&String::from_utf8_lossy(&line));
-        let _ = writeln!(sink, "{line}");
+        diagnostics.push_str(&crate::publishers::shared::secrets::redact(
+            &String::from_utf8_lossy(&line),
+        ));
+        diagnostics.push('\n');
+    }
+    diagnostics
+}
+
+/// Puts what an image executable printed on stderr below the error it failed with, like the
+/// output of a failed `nix eval`.
+fn with_diagnostics(error: String, diagnostics: &str) -> String {
+    let diagnostics = diagnostics.trim_end();
+    if diagnostics.is_empty() {
+        error
+    } else {
+        format!("{error}:\n{diagnostics}")
     }
 }
 
@@ -1775,15 +1798,20 @@ mod tests {
             )],
             |_| Some("presswerk-diagnostics-sentinel".into()),
         );
-        let mut sink = Vec::new();
-        forward_diagnostics(
-            &b"pushing with presswerk-diagnostics-sentinel\nsecond line"[..],
-            &mut sink,
-        );
         assert_eq!(
-            String::from_utf8(sink).unwrap(),
+            collect_diagnostics(&b"pushing with presswerk-diagnostics-sentinel\nsecond line"[..]),
             "pushing with [redacted]\nsecond line\n"
         );
+    }
+
+    #[test]
+    fn diagnostics_go_below_the_error_only_when_there_are_any() {
+        assert_eq!(
+            with_diagnostics("it failed".into(), "first\nsecond\n\n"),
+            "it failed:\nfirst\nsecond"
+        );
+        assert_eq!(with_diagnostics("it failed".into(), ""), "it failed");
+        assert_eq!(with_diagnostics("it failed".into(), " \n\n"), "it failed");
     }
 
     #[test]
