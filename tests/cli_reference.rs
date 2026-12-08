@@ -13,7 +13,11 @@ fn reference_lists_every_command_with_its_usage() {
     let reference = reference();
 
     assert_eq!(reference.name, "presswerk");
-    assert_eq!(reference.usage, "presswerk [COMMAND]");
+    assert_eq!(reference.usage, "presswerk [OPTIONS] [COMMAND]");
+    let verbose = &reference.options[0];
+    assert_eq!(verbose.long.as_deref(), Some("verbose"));
+    assert_eq!(verbose.short, Some('v'));
+    assert!(verbose.value_names.is_empty());
     let names: Vec<_> = reference
         .subcommands
         .iter()
@@ -97,7 +101,7 @@ fn reference_omits_help_but_keeps_version() {
         .iter()
         .filter_map(|option| option.long.as_deref())
         .collect();
-    assert_eq!(longs, ["version"]);
+    assert_eq!(longs, ["verbose", "version"]);
     let plan: Vec<_> = subcommand(&reference, "presswerk plan")
         .options
         .iter()
@@ -106,6 +110,32 @@ fn reference_omits_help_but_keeps_version() {
     assert_eq!(
         plan,
         ["pre", "trust-predecessor"],
-        "plan has no help option"
+        "plan has no help option, and the global --verbose only at the top"
     );
+}
+
+#[test]
+fn reference_lists_a_global_option_only_at_the_top() {
+    fn assert_no_verbose(command: &CommandReference) {
+        for subcommand in &command.subcommands {
+            assert!(
+                subcommand
+                    .options
+                    .iter()
+                    .all(|option| option.long.as_deref() != Some("verbose")),
+                "{} lists the global --verbose",
+                subcommand.name
+            );
+            assert_no_verbose(subcommand);
+        }
+    }
+
+    let reference = reference();
+    assert!(
+        reference
+            .options
+            .iter()
+            .any(|option| option.long.as_deref() == Some("verbose"))
+    );
+    assert_no_verbose(&reference);
 }

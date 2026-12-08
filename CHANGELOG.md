@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+- ✨ `-v` shows more detail, for now what image executables print on stderr while `publish`
+  runs them.
+- 🐛 `publish` now shows what an image executable printed on stderr only when it fails, below
+  the error.
+
 ## [0.26.0] - 2026-12-03
 
 - ✨ `prepare --impure --version <version>` writes the version files of a profile into a local

@@ -7,6 +7,9 @@ use std::num::NonZeroUsize;
 #[derive(Parser)]
 #[command(name = "presswerk", version, about)]
 pub struct Cli {
+    /// Show more detail about what Presswerk does.
+    #[arg(short, long, global = true, action = ArgAction::SetTrue)]
+    pub verbose: bool,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -136,10 +139,12 @@ pub struct ArgumentReference {
 pub fn reference() -> CommandReference {
     let mut command = Cli::command();
     command.build();
-    command_reference(&mut command)
+    command_reference(&mut command, true)
 }
 
-fn command_reference(command: &mut clap::Command) -> CommandReference {
+/// Describes `command`; a global option, such as `--verbose`, only at the top, where it is
+/// declared, and not again for each subcommand that clap copies it into.
+fn command_reference(command: &mut clap::Command, top: bool) -> CommandReference {
     let usage = command.render_usage().to_string();
     let usage = usage.strip_prefix("Usage: ").unwrap_or(&usage).to_owned();
     let (arguments, options) = command
@@ -148,7 +153,7 @@ fn command_reference(command: &mut clap::Command) -> CommandReference {
             !matches!(
                 argument.get_action(),
                 ArgAction::Help | ArgAction::HelpShort | ArgAction::HelpLong
-            )
+            ) && (top || !argument.is_global_set())
         })
         .map(argument_reference)
         .partition(|argument| argument.long.is_none() && argument.short.is_none());
@@ -164,7 +169,7 @@ fn command_reference(command: &mut clap::Command) -> CommandReference {
         subcommands: command
             .get_subcommands_mut()
             .filter(|subcommand| !subcommand.is_hide_set() && subcommand.get_name() != "help")
-            .map(command_reference)
+            .map(|subcommand| command_reference(subcommand, false))
             .collect(),
     }
 }

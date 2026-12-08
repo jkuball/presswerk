@@ -777,17 +777,28 @@ impl Image {
         compression: Compression,
         put: &mut dyn FnMut(&Blob<'_>) -> Result<(), String>,
     ) -> Result<Self, String> {
-        Self::convert_owned(platform, path, compression, SPOOL_LIMIT, &mut |blob| {
-            put(&blob.borrowed())
-        })
+        let mut diagnostics = String::new();
+        Self::convert_owned(
+            platform,
+            path,
+            compression,
+            SPOOL_LIMIT,
+            &mut |blob| put(&blob.borrowed()),
+            &mut diagnostics,
+        )
+        .map_err(|error| with_diagnostics(error, &diagnostics))
     }
 
+    /// Like [`Image::convert`], but leaves what an image executable printed on stderr in
+    /// `diagnostics`, for the caller to put below whichever error ends the conversion: one that
+    /// pushes the blobs may fail with an upload error that comes after this returns.
     fn convert_owned(
         platform: &str,
         path: impl AsRef<Path>,
         compression: Compression,
         spool_limit: usize,
         put: &mut dyn FnMut(OwnedBlob) -> Result<(), String>,
+        diagnostics: &mut String,
     ) -> Result<Self, String> {
         let path = path.as_ref();
         let expected = Platform::parse(platform)?;
@@ -817,30 +828,36 @@ impl Image {
                 .spawn()
                 .map_err(|error| failed(&format!("could not run the image executable: {error}")))?;
             // The executable inherits the environment, so its diagnostics could show a secret.
-            // They are drained while stdout is read, so a noisy executable cannot block.
+            // They are drained while stdout is read, so a noisy executable cannot block, and kept
+            // for the error in case it fails, or with `-v` shown as they come.
             let stderr = child.stderr.take().expect("piped stderr");
-            let diagnostics = thread::spawn(move || {
-                forward_diagnostics(BufReader::new(stderr), &mut io::stderr())
+            let verbose = crate::verbosity::verbose();
+            let diagnostics_thread = thread::spawn(move || {
+                let mut shown = io::stderr();
+                let sink = verbose.then_some(&mut shown as &mut dyn io::Write);
+                collect_diagnostics(BufReader::new(stderr), sink)
             });
             let mut stdout = child.stdout.take().expect("piped stdout");
             let members = read(&mut stdout);
             drop(stdout);
-            let status = child.wait().map_err(|error| failed(&error))?;
-            let _ = diagnostics.join();
-            let members = members.map_err(read_failed)?;
-            if !status.success() {
-                return Err(failed(&format!(
-                    "the image executable exited with {status}"
-                )));
-            }
-            members
+            let status = child.wait();
+            *diagnostics = diagnostics_thread.join().unwrap_or_default();
+            status.map_err(|error| failed(&error)).and_then(|status| {
+                let members = members.map_err(read_failed)?;
+                if !status.success() {
+                    return Err(failed(&format!(
+                        "the image executable exited with {status}"
+                    )));
+                }
+                Ok(members)
+            })
         } else {
             let mut file = File::open(path).map_err(|error| failed(&error))?;
             let mut magic = [0; 4];
             let count = read_prefix(&mut file, &mut magic).map_err(|error| failed(&error))?;
             let magic = &magic[..count];
             file.rewind().map_err(|error| failed(&error))?;
-            if magic.starts_with(&[0x1f, 0x8b]) {
+            let members = if magic.starts_with(&[0x1f, 0x8b]) {
                 read(&mut flate2::read::GzDecoder::new(BufReader::new(file)))
             } else if magic == [0x28, 0xb5, 0x2f, 0xfd] {
                 match zstd::Decoder::new(file) {
@@ -849,12 +866,14 @@ impl Image {
                 }
             } else {
                 read(&mut BufReader::new(file))
-            }
-            .map_err(read_failed)?
+            };
+            members.map_err(read_failed)
         };
 
-        Self::from_members(&expected, path, compression, &members, put)
-            .map_err(|error| failed(&error))
+        members.and_then(|members| {
+            Self::from_members(&expected, path, compression, &members, put)
+                .map_err(|error| failed(&error))
+        })
     }
 
     fn from_members(
@@ -1026,15 +1045,38 @@ fn image_command(path: &Path) -> Command {
     command
 }
 
-/// Copies what an image executable prints on stderr to `sink`, line by line, with every secret
-/// value replaced.
-fn forward_diagnostics(reader: impl io::BufRead, sink: &mut dyn io::Write) {
+/// Reads what an image executable prints on stderr, line by line, with every secret value
+/// replaced. It is kept to be shown only if the executable fails, so a successful run, such as
+/// one of `dockerTools.streamLayeredImage` with a line for every layer, does not interleave it
+/// with the report. With a `sink`, for `-v`, each line goes there as it comes and nothing is kept.
+fn collect_diagnostics(reader: impl io::BufRead, mut sink: Option<&mut dyn io::Write>) -> String {
+    let mut diagnostics = String::new();
     for line in reader.split(b'\n') {
         let Ok(line) = line else {
-            return;
+            break;
         };
         let line = crate::publishers::shared::secrets::redact(&String::from_utf8_lossy(&line));
-        let _ = writeln!(sink, "{line}");
+        match sink.as_mut() {
+            Some(sink) => {
+                let _ = writeln!(sink, "{line}");
+            }
+            None => {
+                diagnostics.push_str(&line);
+                diagnostics.push('\n');
+            }
+        }
+    }
+    diagnostics
+}
+
+/// Puts what an image executable printed on stderr below the error it failed with, like the
+/// output of a failed `nix eval`.
+fn with_diagnostics(error: String, diagnostics: &str) -> String {
+    let diagnostics = diagnostics.trim_end();
+    if diagnostics.is_empty() {
+        error
+    } else {
+        format!("{error}:\n{diagnostics}")
     }
 }
 
@@ -1272,6 +1314,7 @@ impl OciImagePublisher {
         platform: &Platform,
         path: &Path,
     ) -> Result<(Image, AssetStep), PublicationError> {
+        let mut diagnostics = String::new();
         let (image, mut pushed) = thread::scope(|scope| {
             let (available, ready) = mpsc::channel();
             let (results, completed) = mpsc::channel();
@@ -1330,6 +1373,7 @@ impl OciImagePublisher {
                     pending += 1;
                     Ok(())
                 },
+                &mut diagnostics,
             );
             drop(workers);
             while pending > 0 {
@@ -1342,7 +1386,10 @@ impl OciImagePublisher {
                 return Err(error);
             }
             Ok((image.map_err(PublicationError::new)?, pushed))
-        })?;
+        })
+        // An upload error is the one reported even when reading failed because of it, or when it
+        // comes after reading, so what the image executable printed goes below the chosen error.
+        .map_err(|error| error.map_message(|message| with_diagnostics(message, &diagnostics)))?;
         pushed |= self.registry.push_manifest(
             MANIFEST_MEDIA_TYPE,
             &image.manifest,
@@ -1775,15 +1822,29 @@ mod tests {
             )],
             |_| Some("presswerk-diagnostics-sentinel".into()),
         );
-        let mut sink = Vec::new();
-        forward_diagnostics(
-            &b"pushing with presswerk-diagnostics-sentinel\nsecond line"[..],
-            &mut sink,
+        let diagnostics = &b"pushing with presswerk-diagnostics-sentinel\nsecond line"[..];
+        assert_eq!(
+            collect_diagnostics(diagnostics, None),
+            "pushing with [redacted]\nsecond line\n"
         );
+
+        // With `-v`, they are shown as they come and not kept for the error.
+        let mut sink = Vec::new();
+        assert_eq!(collect_diagnostics(diagnostics, Some(&mut sink)), "");
         assert_eq!(
             String::from_utf8(sink).unwrap(),
             "pushing with [redacted]\nsecond line\n"
         );
+    }
+
+    #[test]
+    fn diagnostics_go_below_the_error_only_when_there_are_any() {
+        assert_eq!(
+            with_diagnostics("it failed".into(), "first\nsecond\n\n"),
+            "it failed:\nfirst\nsecond"
+        );
+        assert_eq!(with_diagnostics("it failed".into(), ""), "it failed");
+        assert_eq!(with_diagnostics("it failed".into(), " \n\n"), "it failed");
     }
 
     #[test]

@@ -50,6 +50,7 @@ fn main() -> std::process::ExitCode {
 
 fn run() -> Result<bool> {
     let cli = Cli::parse();
+    presswerk::verbosity::set_verbose(cli.verbose);
     let Some(command) = cli.command else {
         Cli::command().print_help()?;
         outln!();

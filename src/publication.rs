@@ -52,6 +52,13 @@ impl PublicationError {
         }
     }
 
+    /// The same error with its message changed, such as with details put below it.
+    #[must_use]
+    pub(crate) fn map_message(mut self, change: impl FnOnce(String) -> String) -> Self {
+        self.message = change(self.message);
+        self
+    }
+
     pub fn unsupported_predecessor(
         tag: impl Into<String>,
         commit: Oid,

@@ -294,6 +294,98 @@ fn a_noisy_image_executable_streams_its_image() {
     convert("linux/amd64", &path, Compression::default()).unwrap();
 }
 
+fn executable(directory: &Path, name: &str, script: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let path = write(directory, name, script.as_bytes());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[test]
+fn a_failing_image_executable_shows_its_redacted_stderr_below_the_error() {
+    // Resolving a secret is what makes its value one that output never shows.
+    let _secrets = Secrets::resolve_with(
+        vec![(
+            "oci-image.default.password".into(),
+            presswerk::publishers::shared::secrets::SecretSource::Env(
+                "PRESSWERK_TEST_FAILING_IMAGE_EXECUTABLE".into(),
+            ),
+        )],
+        |_| Some("presswerk-failing-executable-sentinel".into()),
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let failing = executable(
+        directory.path(),
+        "failing",
+        "#!/bin/sh\necho 'Creating layer 1' >&2\necho 'no presswerk-failing-executable-sentinel' >&2\nexit 3\n",
+    );
+    let error = convert("linux/amd64", &failing, Compression::default())
+        .err()
+        .unwrap();
+    assert!(
+        error.ends_with(
+            "the image executable exited with exit status: 3:\nCreating layer 1\nno [redacted]"
+        ),
+        "{error}"
+    );
+
+    // The executable exits successfully, but streams no archive.
+    let unreadable = executable(
+        directory.path(),
+        "unreadable",
+        "#!/bin/sh\necho 'Creating layer 1' >&2\nhead -c 1024 /dev/zero | tr '\\0' 'x'\n",
+    );
+    let error = convert("linux/amd64", &unreadable, Compression::default())
+        .err()
+        .unwrap();
+    assert!(
+        error.starts_with("could not read image linux/amd64"),
+        "{error}"
+    );
+    assert!(error.ends_with(":\nCreating layer 1"), "{error}");
+}
+
+#[test]
+fn an_invalid_image_from_an_executable_shows_its_stderr() {
+    let directory = tempfile::tempdir().unwrap();
+    let archive = write(
+        directory.path(),
+        "image.tar",
+        &docker_archive("arm64", "hello"),
+    );
+    let image = executable(
+        directory.path(),
+        "stream",
+        &format!(
+            "#!/bin/sh\necho 'Adding manifests...' >&2\ncat '{}'\n",
+            archive.display()
+        ),
+    );
+    let error = convert("linux/amd64", &image, Compression::default())
+        .err()
+        .unwrap();
+    assert!(
+        error.ends_with("the image is built for linux/arm64, but is declared as linux/amd64:\nAdding manifests..."),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_failing_image_executable_without_stderr_keeps_its_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let failing = executable(directory.path(), "failing", "#!/bin/sh\nexit 3\n");
+    let error = convert("linux/amd64", &failing, Compression::default())
+        .err()
+        .unwrap();
+    assert_eq!(
+        error,
+        format!(
+            "could not read image linux/amd64 ({}): the image executable exited with exit status: 3",
+            failing.display()
+        )
+    );
+}
+
 #[test]
 fn only_executables_are_run_whatever_the_file_starts_with() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -951,6 +1043,45 @@ fn a_failed_layer_upload_fails_the_image_without_writing_its_manifest() {
     let state = registry.state.lock().unwrap();
     assert!(state.faults.is_empty());
     assert!(state.manifests.is_empty() && state.tags.is_empty());
+}
+
+#[test]
+fn a_failed_layer_upload_shows_what_the_image_executable_printed() {
+    let registry = MockRegistry::start();
+    registry.fault(Fault::RejectUpload(3));
+    let directory = tempfile::tempdir().unwrap();
+    let archive = write(
+        directory.path(),
+        "many-layers.tar",
+        &docker_archive_with_layers("amd64", 8),
+    );
+    let image = executable(
+        directory.path(),
+        "stream",
+        &format!(
+            "#!/bin/sh\necho 'Creating layer 1 of the rejected image' >&2\ncat '{}'\n",
+            archive.display()
+        ),
+    );
+    let error = registry
+        .publisher(vec![("linux/amd64".into(), image)], &["{version}"], &[])
+        .publish(&release("1.0.0"), &Context::detached())
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("could not upload blob"), "{error}");
+    assert!(error.contains("HTTP 500"), "{error}");
+    assert!(
+        error.contains(":\nCreating layer 1 of the rejected image"),
+        "{error}"
+    );
+    assert_eq!(
+        error
+            .matches("Creating layer 1 of the rejected image")
+            .count(),
+        1,
+        "{error}"
+    );
 }
 
 #[test]
