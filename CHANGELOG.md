@@ -1,11 +1,21 @@
 # Changelog
 
-## [Unreleased]
+## [0.27.0] - 2026-12-08
 
 - ✨ `-v` shows more detail, for now what image executables print on stderr while `publish`
   runs them.
 - 🐛 `publish` now shows what an image executable printed on stderr only when it fails, below
   the error.
+
+<details>
+<summary>Commits (4)</summary>
+
+- ✨ Show the stderr of image executables as it comes with -v
+- 🐛 Show the stderr of an image executable below a failed blob upload
+- 🐛 Show the stderr of an image executable only when it fails
+- ✅ Test that an invalid image from an executable shows its stderr
+
+</details>
 
 ## [0.26.0] - 2026-12-03
 
