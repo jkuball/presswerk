@@ -314,6 +314,14 @@ impl GithubClient {
     }
 
     fn endpoint(&self, repository: &str, suffix: &[&str]) -> Result<Url, PublicationError> {
+        Self::api_endpoint(&self.api_url, repository, suffix)
+    }
+
+    fn api_endpoint(
+        api_url: &Url,
+        repository: &str,
+        suffix: &[&str],
+    ) -> Result<Url, PublicationError> {
         let (owner, name) = repository.split_once('/').ok_or_else(|| {
             PublicationError::new(format!(
                 "GitHub repository {repository:?} must use owner/name form"
@@ -325,11 +333,10 @@ impl GithubClient {
             )));
         }
 
-        let mut url = self.api_url.clone();
+        let mut url = api_url.clone();
         let mut segments = url.path_segments_mut().map_err(|()| {
             PublicationError::new(format!(
-                "GitHub API URL {:?} cannot contain path segments",
-                self.api_url
+                "GitHub API URL {api_url:?} cannot contain path segments"
             ))
         })?;
         segments.pop_if_empty();

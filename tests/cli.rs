@@ -189,7 +189,7 @@ fn resolved_github_claims_cannot_collide_with_an_explicit_repository() {
         r#"repository = "owner/project";"#,
         r#"claims = [{ destination = "https://api.github.com/repos/<tag.remote>"; key = "v{version}"; }];"#,
     ).replace(r#"publishers."github-release".default ="#, r#"publishers."github-release".explicit = {
-        apiUrl = "https://api.github.com";
+        apiUrl = "https://API.GITHUB.COM:443";
         repository = "OWNER/PROJECT";
         token.env = "GITHUB_TOKEN";
       };

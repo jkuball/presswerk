@@ -1,3 +1,4 @@
+use super::GithubClient;
 use crate::declaration::{DeclarationError, Tag};
 use crate::publishers::{Claim, shared};
 use serde_json::{Value, json};
@@ -28,8 +29,16 @@ pub(super) fn resolve_target(
             .to_owned()
     };
     let base = api.trim_end_matches('/');
+    let parsed = Url::parse(api)
+        .map_err(|error| DeclarationError::Invalid(format!("{address}.apiUrl: {error}")))?;
+    let lower = repository.to_ascii_lowercase();
+    let mut endpoint = GithubClient::api_endpoint(&parsed, &lower, &[])
+        .map_err(|error| DeclarationError::Invalid(error.to_string()))?;
+    // Credentials do not distinguish two objects on the same server.
+    let _ = endpoint.set_username("");
+    let _ = endpoint.set_password(None);
     let claim = Claim {
-        destination: format!("{base}/repos/{}", repository.to_ascii_lowercase()),
+        destination: endpoint.into(),
         key: tag.format.clone(),
     };
     let mut claims: Vec<Claim> = declaration
@@ -37,12 +46,13 @@ pub(super) fn resolve_target(
         .map(shared::decode)
         .transpose()?
         .unwrap_or_default();
-    if inferred {
-        let symbolic = format!("{base}/repos/<tag.remote>");
-        for original in &mut claims {
-            if original.destination == symbolic {
-                original.destination.clone_from(&claim.destination);
-            }
+    let declared = format!(
+        "{base}/repos/{}",
+        if inferred { "<tag.remote>" } else { &lower }
+    );
+    for original in &mut claims {
+        if original.destination == declared {
+            original.destination.clone_from(&claim.destination);
         }
     }
     if !claims.contains(&claim) {
