@@ -58,16 +58,28 @@ fn remote_url(workdir: &Path, remote: &str) -> Result<String, String> {
     if remote.contains("://") || (remote.starts_with("git@") && remote.contains(':')) {
         return Ok(remote.to_owned());
     }
+    // Fetch URL and push URL may point at different transports. Only the configured fetch URL
+    // identifies the repository, before Git applies insteadOf.
     let output = Command::new("git")
-        .args(["remote", "get-url", "--", remote])
+        .args([
+            "config",
+            "--null",
+            "--get-all",
+            &format!("remote.{remote}.url"),
+        ])
         .current_dir(workdir)
         .output()
-        .map_err(|error| format!("could not run git remote get-url: {error}"))?;
+        .map_err(|error| format!("could not read the configured Git remote: {error}"))?;
     if !output.status.success() {
-        return Err("Git could not resolve the remote to a URL".into());
+        return Err("Git could not read the remote's configured fetch URL".into());
     }
-    String::from_utf8(output.stdout)
-        .map(|url| url.trim_end_matches(['\r', '\n']).to_owned())
+    let first = output
+        .stdout
+        .split(|byte| *byte == 0)
+        .next()
+        .unwrap_or_default();
+    std::str::from_utf8(first)
+        .map(str::to_owned)
         .map_err(|_| "Git returned a non-UTF-8 remote URL".into())
 }
 

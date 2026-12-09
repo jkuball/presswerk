@@ -130,19 +130,30 @@ fn release_repository_with(flake: &str) -> GitRepo {
 }
 
 #[test]
-fn plan_infers_the_github_repository_from_a_named_remote_after_git_rewrites_its_url() {
+fn plan_infers_the_repository_from_the_first_fetch_url_before_transport_rewrites() {
     let flake = RELEASE_FLAKE.replace(r#"repository = "owner/project";"#, "");
     let repository = release_repository_with(&flake);
     repository.git([
         "remote",
         "add",
         "origin",
-        "https://git.example/Owner/Project.git",
+        "git@github.com:Owner/Project.git",
     ]);
     repository.git([
         "config",
-        "url.git@github.com:.insteadOf",
-        "https://git.example/",
+        "--add",
+        "remote.origin.url",
+        "git@github.com:other/mirror.git",
+    ]);
+    repository.git([
+        "config",
+        "remote.origin.pushurl",
+        "git@github.com:fork/Project.git",
+    ]);
+    repository.git([
+        "config",
+        "url.ssh://git@mirror.example/.insteadOf",
+        "git@github.com:",
     ]);
     let plan = presswerk_in(repository.path(), &["plan"]);
     assert!(
