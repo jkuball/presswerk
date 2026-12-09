@@ -35,8 +35,16 @@ HTTPS URL while you read a private repository or publish locally over SSH:
 $ git config --global url."git@github.com:".insteadOf "https://github.com/"
 ```
 
-For a public repository, `plan` works without signing in, and the push of the tag usually happens
-in CI anyway.
+For a public repository, reading the tags needs no sign-in, and the push of the tag usually
+happens in CI anyway. Once a previous release exists, `plan` also checks its publishers, so a GitHub
+Release publisher needs its token even for a public repository.
+
+Keep credentials out of the URL in the declaration, because it is committed; let Git's credential
+helpers or `insteadOf` supply them. Presswerk accesses `tag.remote` as an automated access that you
+did not start yourself, so Git's
+[`protocol.allow`](https://git-scm.com/docs/git-config#Documentation/git-config.txt-protocolallow)
+policy for such accesses applies, and a configured policy takes precedence. The release commit's
+declaration chooses the remote, so run `publish` only on commits you trust.
 
 ## What every mode must ensure
 
