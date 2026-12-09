@@ -130,8 +130,9 @@ Pin GitHub's SSH host keys instead of `StrictHostKeyChecking=accept-new` once th
 These depend on how NixCI behaves and must be confirmed in a first run:
 
 - **History and tags.** Whether the `in-repo` checkout is shallow. The script deepens it if needed.
-- **The `origin` remote.** Whether the checkout has an `origin` remote that Presswerk can read tags
-  from with `git ls-remote`.
+- **The tag remote.** Whether the checkout has the remote that
+  [`tag.remote`](/reference/options/#tag.remote) names, `origin` by default, and Presswerk can read
+  tags from it with `git ls-remote`.
 - **New suites from pushes.** Whether the push from the deploy job starts a suite for the release
   commit. Without it the release commit is never published automatically.
 - **Serialization.** Whether NixCI runs deploys of one repository one at a time. If not, the push
