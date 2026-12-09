@@ -130,6 +130,88 @@ fn release_repository_with(flake: &str) -> GitRepo {
 }
 
 #[test]
+fn plan_infers_the_github_repository_from_a_named_remote_after_git_rewrites_its_url() {
+    let flake = RELEASE_FLAKE.replace(r#"repository = "owner/project";"#, "");
+    let repository = release_repository_with(&flake);
+    repository.git([
+        "remote",
+        "add",
+        "origin",
+        "https://git.example/Owner/Project.git",
+    ]);
+    repository.git([
+        "config",
+        "url.git@github.com:.insteadOf",
+        "https://git.example/",
+    ]);
+    let plan = presswerk_in(repository.path(), &["plan"]);
+    assert!(
+        plan.status.success(),
+        "{}",
+        String::from_utf8_lossy(&plan.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&plan.stdout).contains("  github-release.default  Owner/Project\n")
+    );
+}
+
+#[test]
+fn an_inferred_github_target_must_match_the_api_host_before_prepare_writes() {
+    let flake = RELEASE_FLAKE.replace(r#"repository = "owner/project";"#, "");
+    let repository = release_repository_with(&flake);
+    repository.git([
+        "remote",
+        "add",
+        "origin",
+        "git@gitlab.com:Owner/Project.git",
+    ]);
+    let head = repository.head();
+    let error = failure(&presswerk_in(repository.path(), &["prepare"]));
+    assert!(error.contains("cannot infer the GitHub repository from tag.remote: host gitlab.com does not match apiUrl host api.github.com (expected github.com); set publishers.github-release.default.repository explicitly"), "{error}");
+    assert_eq!(repository.head(), head);
+    assert_eq!(repository.git(["status", "--short"]), "");
+}
+
+#[test]
+fn resolved_github_claims_cannot_collide_with_an_explicit_repository() {
+    let flake = RELEASE_FLAKE.replace(
+        r#"repository = "owner/project";"#,
+        r#"claims = [{ destination = "https://api.github.com/repos/<tag.remote>"; key = "v{version}"; }];"#,
+    ).replace(r#"publishers."github-release".default ="#, r#"publishers."github-release".explicit = {
+        apiUrl = "https://api.github.com";
+        repository = "OWNER/PROJECT";
+        token.env = "GITHUB_TOKEN";
+      };
+      publishers."github-release".default ="#);
+    let flake = flake.replace(
+        "tag.format =",
+        r#"tag.remote = "https://github.com/owner/project.git"; tag.format ="#,
+    );
+    let repository = release_repository_with(&flake);
+    // The literal URL identifies the repository even when the transport is rewritten locally.
+    repository.git([
+        "config",
+        "url.file:///unused/.insteadOf",
+        "https://github.com/",
+    ]);
+    let error = failure(&presswerk_in(repository.path(), &["prepare"]));
+    assert!(
+        error.contains("both claim v0.1.0 in https://api.github.com/repos/owner/project"),
+        "{error}"
+    );
+    assert_eq!(repository.git(["status", "--short"]), "");
+    write_cargo_version(&repository, "0.1.0");
+    repository.write("CHANGELOG.md", "## [0.1.0] - 2026-12-09\n");
+    repository.commit("🔖 Release v0.1.0");
+    let error = failure(&presswerk_in(repository.path(), &["publish"]));
+    assert!(
+        error.contains("both claim v0.1.0 in https://api.github.com/repos/owner/project"),
+        "{error}"
+    );
+    assert_eq!(repository.git(["tag", "--list"]), "");
+}
+
+#[test]
 fn no_arguments_prints_help() {
     let output = presswerk(&[]);
 

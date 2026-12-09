@@ -359,7 +359,7 @@ pub fn build_release_plan_with_pre(
         .find_commit(evaluated.commit)
         .with_context(|| format!("could not read Git commit {}", evaluated.commit))?;
     let tree = commit.tree().context("could not read candidate tree")?;
-    let declaration = evaluated.declaration;
+    let mut declaration = evaluated.declaration;
 
     let writers = ensure_version_files_match(&repository, &tree, &declaration)?;
 
@@ -496,6 +496,9 @@ pub fn build_release_plan_with_pre(
     // still renders a valid tag.
     let mut publisher_descriptions = Vec::new();
     if let (Some(version), Some(tag)) = (&next_version, &next_tag) {
+        declaration
+            .publishers
+            .resolve_targets(repository_path, &declaration.tag)?;
         for node in declaration.publishers.nodes()? {
             let description = node
                 .publisher

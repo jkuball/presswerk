@@ -12,7 +12,7 @@ pub mod oci;
 pub mod python;
 pub mod shared;
 
-use crate::declaration::DeclarationError;
+use crate::declaration::{DeclarationError, Tag};
 use crate::publication::{
     ArtifactStep, ArtifactSteps, PublicationError, PublisherNode, PublisherState, Release,
 };
@@ -126,6 +126,16 @@ pub trait PublisherType: Publisher + Sized + 'static {
         Self::from_declaration(declaration)
     }
 
+    /// Resolve a clone-dependent target and its claims before planning or publishing it.
+    fn resolve_target(
+        _declaration: &mut Value,
+        _workdir: &Path,
+        _tag: &Tag,
+        _address: &str,
+    ) -> Result<(), DeclarationError> {
+        Ok(())
+    }
+
     /// Points the declaration of one instance at archives produced outside the flake, for
     /// `publish --impure --artifact`, and reads the version embedded in each. `files` are local
     /// copies to read; `stored` is the store path of the directory that holds the same files under
@@ -163,6 +173,7 @@ pub struct Registration {
     pub name: &'static str,
     pub aliases: &'static [&'static str],
     decode: Decode,
+    resolve_target: fn(&mut Value, &Path, &Tag, &str) -> Result<(), DeclarationError>,
     /// [`PublisherType::replace_artifacts`] of the type.
     pub replace_artifacts: ReplaceArtifacts,
 }
@@ -174,6 +185,7 @@ impl Registration {
             name: T::NAME,
             aliases: T::ALIASES,
             decode: decode::<T>,
+            resolve_target: T::resolve_target,
             replace_artifacts: T::replace_artifacts,
         }
     }
@@ -397,6 +409,25 @@ impl Publishers {
         let registration = Registration::find(kind)?;
         let declaration = self.instances.get_mut(registration.name)?.get_mut(name)?;
         Some((registration, declaration))
+    }
+
+    pub(crate) fn resolve_targets(
+        &mut self,
+        workdir: &Path,
+        tag: &Tag,
+    ) -> Result<(), DeclarationError> {
+        for registration in TYPES {
+            for (name, declaration) in self
+                .instances
+                .get_mut(registration.name)
+                .into_iter()
+                .flatten()
+            {
+                let address = format!("publishers.{}.{name}", registration.name);
+                (registration.resolve_target)(declaration, workdir, tag, &address)?;
+            }
+        }
+        Ok(())
     }
 
     /// Marks the publishers as those of an impure-only declaration.

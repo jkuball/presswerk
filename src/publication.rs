@@ -664,7 +664,7 @@ pub fn publish(
     fail_fast: bool,
     progress: &mut Progress<'_>,
 ) -> Result<PublishOutcome, PublicationError> {
-    publish_to_remote(
+    publish_with_remote(
         repository_path.as_ref(),
         revision,
         None,
@@ -675,11 +675,31 @@ pub fn publish(
     )
 }
 
-/// Publish to the declared tag remote unless the caller explicitly overrides it.
-pub fn publish_to_remote<'a>(
+/// Publish with an explicit override for the declared tag remote.
+pub fn publish_to_remote(
     repository_path: &Path,
     revision: &str,
-    remote: impl Into<Option<&'a str>>,
+    remote: &str,
+    analyzer: &dyn Analyzer,
+    jobs: NonZeroUsize,
+    fail_fast: bool,
+    progress: &mut Progress<'_>,
+) -> Result<PublishOutcome, PublicationError> {
+    publish_with_remote(
+        repository_path,
+        revision,
+        Some(remote),
+        analyzer,
+        jobs,
+        fail_fast,
+        progress,
+    )
+}
+
+fn publish_with_remote(
+    repository_path: &Path,
+    revision: &str,
+    remote: Option<&str>,
     analyzer: &dyn Analyzer,
     jobs: NonZeroUsize,
     fail_fast: bool,
@@ -692,8 +712,11 @@ pub fn publish_to_remote<'a>(
     let evaluated = evaluate_release_declaration(repository_path, &pinned.to_string())
         .map_err(|error| PublicationError::new(error.to_string()))?;
     let commit = evaluated.commit;
-    let declaration = evaluated.declaration;
-    let remote = remote.into().unwrap_or(&declaration.tag.remote);
+    let mut declaration = evaluated.declaration;
+    if let Some(remote) = remote {
+        declaration.tag.remote = remote.to_owned();
+    }
+    let remote = declaration.tag.remote.as_str();
     // Read the secrets first, so that nothing printed from here on can show one. Whether all are
     // set only matters for a release commit.
     let session = Session::for_declaration(&declaration);
@@ -722,6 +745,10 @@ pub fn publish_to_remote<'a>(
         }
     }
 
+    declaration
+        .publishers
+        .resolve_targets(repository_path, &declaration.tag)
+        .map_err(|error| PublicationError::new(error.to_string()))?;
     let publishers = declaration
         .publishers
         .nodes()
@@ -1757,7 +1784,7 @@ where
         )));
     }
 
-    let previous_declaration = match evaluate_declaration(previous_commit) {
+    let mut previous_declaration = match evaluate_declaration(previous_commit) {
         Ok(declaration) => {
             if trusted_predecessor.is_some() {
                 return Err(PublicationError::new(format!(
@@ -1832,6 +1859,10 @@ where
         tag: previous_tag,
         notes: String::new(),
     };
+    previous_declaration
+        .publishers
+        .resolve_targets(repository_path, &previous_declaration.tag)
+        .map_err(|error| PublicationError::new(error.to_string()))?;
     let publishers = previous_declaration
         .publishers
         .nodes()

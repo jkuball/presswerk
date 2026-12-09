@@ -1,7 +1,9 @@
 //! The GitHub Release publisher: creates a release for the tag, uploads its assets into the
 //! draft, and publishes it.
 
-use crate::declaration::{DeclarationError, validate_template};
+mod repository;
+
+use crate::declaration::{DeclarationError, Tag, validate_template};
 use crate::publication::{
     ArtifactKind, ArtifactStep, ArtifactSteps, AssetStep, PublicationError, PublisherState, Release,
 };
@@ -15,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use url::Url;
 
@@ -29,7 +31,8 @@ pub const ASSET: ArtifactKind = ArtifactKind::new("asset", "uploaded");
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GithubReleaseDeclaration {
     pub api_url: String,
-    pub repository: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
     pub token: Credential,
     #[serde(default = "default_github_release_body")]
     pub body: String,
@@ -44,15 +47,16 @@ fn default_github_release_body() -> String {
 
 impl GithubReleaseDeclaration {
     fn validate(&self) -> Result<(), DeclarationError> {
-        let mut repository_parts = self.repository.split('/');
-        if repository_parts.next().is_none_or(str::is_empty)
-            || repository_parts.next().is_none_or(str::is_empty)
-            || repository_parts.next().is_some()
-        {
-            return Err(DeclarationError::Invalid(format!(
-                "GitHub repository {:?} must use owner/name form",
-                self.repository
-            )));
+        if let Some(repository) = &self.repository {
+            let mut parts = repository.split('/');
+            if parts.next().is_none_or(str::is_empty)
+                || parts.next().is_none_or(str::is_empty)
+                || parts.next().is_some()
+            {
+                return Err(DeclarationError::Invalid(format!(
+                    "GitHub repository {repository:?} must use owner/name form"
+                )));
+            }
         }
         let api_url = Url::parse(&self.api_url).map_err(|error| {
             DeclarationError::Invalid(format!(
@@ -94,6 +98,12 @@ impl GithubReleaseDeclaration {
         self.token.validate_secret("GitHub token")
     }
 
+    fn repository(&self) -> Result<&str, PublicationError> {
+        self.repository.as_deref().ok_or_else(|| {
+            PublicationError::new("GitHub repository has not been resolved from tag.remote")
+        })
+    }
+
     fn client(&self, ctx: &Context) -> Result<GithubClient, PublicationError> {
         GithubClient::new(&self.api_url, ctx.session.secrets.get(&self.token)?)
     }
@@ -123,11 +133,13 @@ impl GithubRelease {
             .iter()
             .map(|(name, path)| LocalAsset::from_file(name, path))
             .collect::<Result<_, _>>()?;
-        let runner =
-            GithubPublisher::new(self.declaration.client(ctx)?, &self.declaration.repository)
-                .with_body(&self.declaration.body)
-                .with_changelog(&ctx.session.changelog)
-                .with_assets(assets);
+        let runner = GithubPublisher::new(
+            self.declaration.client(ctx)?,
+            self.declaration.repository()?,
+        )
+        .with_body(&self.declaration.body)
+        .with_changelog(&ctx.session.changelog)
+        .with_assets(assets);
         Ok(self.runner.get_or_init(|| runner))
     }
 }
@@ -169,6 +181,15 @@ pub fn remote_completeness(
 impl PublisherType for GithubRelease {
     const NAME: &'static str = "github-release";
 
+    fn resolve_target(
+        declaration: &mut Value,
+        workdir: &Path,
+        tag: &Tag,
+        address: &str,
+    ) -> Result<(), DeclarationError> {
+        repository::resolve_target(declaration, workdir, tag, address)
+    }
+
     fn from_declaration(declaration: &Value) -> Result<Self, DeclarationError> {
         let declaration: GithubReleaseDeclaration = shared::decode(declaration)?;
         declaration.validate()?;
@@ -190,7 +211,11 @@ impl Publisher for GithubRelease {
 
     fn describe(&self, _version: &Version, tag: &str) -> Result<Description, String> {
         Ok(Description {
-            target: self.declaration.repository.clone(),
+            target: self
+                .declaration
+                .repository()
+                .map_err(|error| error.to_string())?
+                .to_owned(),
             // Store paths are left out: the release commit's artifacts get their own paths.
             items: std::iter::once(("release".into(), tag.into()))
                 .chain(
@@ -218,7 +243,7 @@ impl Publisher for GithubRelease {
     ) -> Result<Completeness, PublicationError> {
         Ok(remote_completeness(
             &self.declaration.client(ctx)?,
-            &self.declaration.repository,
+            self.declaration.repository()?,
             release,
         ))
     }
