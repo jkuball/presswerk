@@ -72,7 +72,13 @@ specially: its name is always a crate name.
 `Cargo.lock` can also hold an external package with the same name as a local one, such as a
 registry crate. If another package depends on that name, Cargo refers to it with name and version,
 and Presswerk does not rewrite such references. `prepare` therefore refuses to change the version
-in that case. Reading the version and writing the same version again still work.
+in that case, for example for a crate `itoa`:
+
+```text
+cannot change itoa to 0.2.0 in Cargo.lock: dependency references to itoa may need updating because an external package has the same name
+```
+
+Reading the version and writing the same version again still work.
 
 ## TOML and JSON
 
