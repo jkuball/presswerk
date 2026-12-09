@@ -11,6 +11,10 @@
 - 🐛 `plan` and `prepare` now take only the crate's own entry in `Cargo.lock`, the one without a
   `source`, and `prepare` refuses to change its version while an external package of the same name
   is referenced in the lock file.
+- ✨ `tag.remote` names the Git remote of the release tags, a remote name or a URL, so the remote no
+  longer has to be called `origin`.
+- ✨ `publishers.github-release.*.repository` is optional; without it, the publisher takes the
+  repository from the URL of `tag.remote`.
 
 <details>
 <summary>Commits (12)</summary>
