@@ -40,11 +40,13 @@ happens in CI anyway. Once a previous release exists, `plan` also checks its pub
 Release publisher needs its token even for a public repository.
 
 Keep credentials out of the URL in the declaration, because it is committed; let Git's credential
-helpers or `insteadOf` supply them. Presswerk accesses `tag.remote` as an automated access that you
-did not start yourself, so Git's
-[`protocol.allow`](https://git-scm.com/docs/git-config#Documentation/git-config.txt-protocolallow)
-policy for such accesses applies, and a configured policy takes precedence. The release commit's
-declaration chooses the remote, so run `publish` only on commits you trust.
+helpers or `insteadOf` supply them. Error messages redact credentials in remote URLs.
+
+Presswerk accesses `tag.remote` like an automated transport that you did not start yourself, under
+Git's [`protocol.allow`](https://git-scm.com/docs/git-config#Documentation/git-config.txt-protocolallow)
+policy for such transports. HTTPS, SSH, and the Git protocol work, while an unknown remote helper,
+such as `foo::…`, is refused. A local path works unless `protocol.file.allow` is configured. The
+release commit's declaration chooses the remote, so run `publish` only on commits you trust.
 
 ## What every mode must ensure
 
