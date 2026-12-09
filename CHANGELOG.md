@@ -8,6 +8,8 @@
   `Cargo.lock` of a Cargo workspace and regex files.
 - 🐛 `plan` and `prepare` now report a release commit without its changelog section as invalid and
   say to revert it, instead of waiting for it to be published.
+- 🐛 `plan` and `prepare` now take only the crate's own entry in `Cargo.lock`, the one without a
+  `source`, instead of a registry package with the same name.
 
 ## [0.27.0] - 2026-12-08
 
