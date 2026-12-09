@@ -68,6 +68,21 @@
           })
           config.versionFiles.cargo
         ++ lib.mapAttrsToList
+          (name: cargo:
+            let
+              file = "versionFiles.cargo.${name} (${cargo.cargoLock})";
+              packages = (builtins.fromTOML (readSource cargo.cargoLock)).package or [ ];
+              local = builtins.filter (package: package.name == cargo.crate && !(package ? source)) packages;
+            in
+            {
+              inherit file;
+              spelling = "semver";
+              value =
+                if builtins.length local == 1 then (builtins.head local).version
+                else throw "${file} must contain exactly one local package named ${cargo.crate}";
+            })
+          config.versionFiles.cargo
+        ++ lib.mapAttrsToList
           (name: workspace: {
             file = "versionFiles.cargoWorkspace.${name} (${workspace.cargoToml})";
             spelling = "semver";
@@ -222,7 +237,7 @@
           crate = mkOption {
             type = types.nonEmptyStr;
             default = name;
-            description = "Cargo package whose version is updated in Cargo.lock.";
+            description = "Local Cargo package whose version is read and updated in Cargo.lock.";
           };
 
           cargoToml = mkOption {
@@ -526,7 +541,7 @@
               my-other-crate.cargoToml = "crates/other/Cargo.toml";
             }
           '';
-          description = "Cargo version sources and writers.";
+          description = "Cargo version sources and writers. The flake reads `package.version` from the manifest and the version of the matching `Cargo.lock` package with no `source`.";
         };
 
         versionFiles.cargoWorkspace = mkOption {
@@ -540,8 +555,9 @@
           '';
           description = ''
             Cargo workspace version sources and writers, keyed by a label. The flake reads
-            `workspace.package.version`. Presswerk writes it and the `Cargo.lock` entry of every
-            workspace member with `version.workspace = true`.
+            `workspace.package.version`. Only the CLI checks the `Cargo.lock` entries of workspace
+            members with `version.workspace = true`. Presswerk writes both the manifest version
+            and those entries.
           '';
         };
 

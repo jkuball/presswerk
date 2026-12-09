@@ -19,7 +19,20 @@ let
     [package]
     version = "2.0.0"
   '';
-  cargoLockFixture = builtins.toFile "Cargo.lock" "";
+  cargoFixture = crate: manifest: {
+    cargoToml = builtins.baseNameOf manifest;
+    cargoLock = builtins.baseNameOf (builtins.toFile "Cargo.lock" ''
+      [[package]]
+      name = "${crate}"
+      version = "0.0.1"
+      source = "registry+https://github.com/rust-lang/crates.io-index"
+
+      [[package]]
+      name = "${crate}"
+      version = "${(builtins.fromTOML (builtins.readFile manifest)).package.version}"
+    '');
+  };
+  exampleCargo = cargoFixture "example" cargoTomlFixture;
   workspaceTomlFixture = builtins.toFile "Workspace.toml" ''
     [workspace]
     members = [ "crates/*" ]
@@ -102,8 +115,7 @@ let
   };
   fixtureRoot = builtins.dirOf cargoTomlFixture;
   cargoToml = builtins.baseNameOf cargoTomlFixture;
-  otherToml = builtins.baseNameOf otherTomlFixture;
-  cargoLock = builtins.baseNameOf cargoLockFixture;
+  cargoLock = (cargoFixture "actual-crate" cargoTomlFixture).cargoLock;
   presswerkVersion = (builtins.fromTOML (builtins.readFile (self.outPath + "/Cargo.toml"))).package.version;
   vendoredCatalog = builtins.fromJSON (builtins.readFile ./gitmoji/catalog.json);
   conventionalCatalog = builtins.fromJSON (builtins.readFile ./conventional/catalog.json);
@@ -303,7 +315,7 @@ in
       expr = (mkRelease {
         sourceRoot = fixtureRoot;
         version = "1.2.3";
-        versionFiles.cargo.example.cargoToml = cargoToml;
+        versionFiles.cargo.example = exampleCargo;
       }).version;
       expected = "1.2.3";
     };
@@ -311,10 +323,18 @@ in
     "test conflicting version sources fail" = {
       expr = succeeds (mkRelease {
         sourceRoot = fixtureRoot;
-        versionFiles.cargo.first.cargoToml = cargoToml;
-        versionFiles.cargo.second.cargoToml = otherToml;
+        versionFiles.cargo.first = cargoFixture "first" cargoTomlFixture;
+        versionFiles.cargo.second = cargoFixture "second" otherTomlFixture;
       });
       expected = false;
+    };
+
+    "test a stale local Cargo.lock entry conflicts with the manifest" = {
+      expr = (mkRelease {
+        sourceRoot = fixtureRoot;
+        versionFiles.cargo.example = exampleCargo // { cargoToml = builtins.baseNameOf otherTomlFixture; };
+      }).version;
+      expectedError.msg = ''versionFiles\.cargo\.example \([a-z0-9]+-Cargo\.lock\)': "1\.2\.3"'';
     };
 
     "test Cargo workspaces read the workspace version and normalize both writers" = {
@@ -388,7 +408,7 @@ in
     "test a disagreeing Cargo workspace fails" = {
       expr = succeeds (mkRelease {
         sourceRoot = fixtureRoot;
-        versionFiles.cargo.example.cargoToml = otherToml;
+        versionFiles.cargo.example = cargoFixture "example" otherTomlFixture;
         versionFiles.cargoWorkspace.default.cargoToml = workspaceToml;
       }).version;
       expected = false;
@@ -397,7 +417,7 @@ in
     "test badges normalize to written-only version files" = {
       expr = (mkRelease {
         sourceRoot = fixtureRoot;
-        versionFiles.cargo.example.cargoToml = cargoToml;
+        versionFiles.cargo.example = exampleCargo;
         versionFiles.badge = {
           default = { };
           dark = {
@@ -412,7 +432,7 @@ in
           toml = "package.version";
         }
         {
-          path = "Cargo.lock";
+          path = exampleCargo.cargoLock;
           cargoLock = "example";
         }
         {
@@ -450,7 +470,7 @@ in
     "test SemVer files agree with a file spelled in PEP 440" = {
       expr = (mkRelease {
         sourceRoot = fixtureRoot;
-        versionFiles.cargo.example.cargoToml = builtins.baseNameOf rcCargoTomlFixture;
+        versionFiles.cargo.example = cargoFixture "example" rcCargoTomlFixture;
         versionFiles.toml.pyproject = pep440Pyproject pep440PyprojectFixture;
       }).version;
       expected = "1.2.3-rc.1";
@@ -460,7 +480,7 @@ in
       expr = map
         (cargo: succeeds (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = builtins.baseNameOf cargo;
+          versionFiles.cargo.example = cargoFixture "example" cargo;
           versionFiles.toml.pyproject = pep440Pyproject pep440PyprojectFixture;
         }))
         [ cargoTomlFixture devCargoTomlFixture aliasCargoTomlFixture ];
@@ -470,7 +490,7 @@ in
     "test a PEP 440 development release defines no version beside a SemVer file" = {
       expr = (mkRelease {
         sourceRoot = fixtureRoot;
-        versionFiles.cargo.example.cargoToml = builtins.baseNameOf rcCargoTomlFixture;
+        versionFiles.cargo.example = cargoFixture "example" rcCargoTomlFixture;
         versionFiles.toml.pyproject = pep440Pyproject developmentPyprojectFixture;
       }).version;
       expected = "1.2.3-rc.1";
@@ -501,7 +521,7 @@ in
       expr = map
         (pyproject: succeeds (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = builtins.baseNameOf rcCargoTomlFixture;
+          versionFiles.cargo.example = cargoFixture "example" rcCargoTomlFixture;
           versionFiles.toml.pyproject = pep440Pyproject pyproject;
         }).version)
         invalidDevelopmentPyprojectFixtures;
@@ -511,7 +531,7 @@ in
     "test a development release spelled in SemVer still defines the version" = {
       expr = succeeds (mkRelease {
         sourceRoot = fixtureRoot;
-        versionFiles.cargo.example.cargoToml = builtins.baseNameOf rcCargoTomlFixture;
+        versionFiles.cargo.example = cargoFixture "example" rcCargoTomlFixture;
         versionFiles.toml.pyproject = {
           path = builtins.baseNameOf developmentPyprojectFixture;
           key = "project.version";
@@ -582,7 +602,7 @@ in
     "test a disagreeing JSON file fails" = {
       expr = succeeds (mkRelease {
         sourceRoot = fixtureRoot;
-        versionFiles.cargo.example.cargoToml = otherToml;
+        versionFiles.cargo.example = cargoFixture "example" otherTomlFixture;
         versionFiles.json.package = {
           path = builtins.baseNameOf packageJsonFixture;
           key = "nested.version";
@@ -596,7 +616,7 @@ in
         let
           release = mkRelease {
             sourceRoot = fixtureRoot;
-            versionFiles.cargo.example.cargoToml = cargoToml;
+            versionFiles.cargo.example = exampleCargo;
             versionFiles.regex.chart = {
               path = "Chart.yaml";
               pattern = "^version: (?<version>\\S+)$";
@@ -627,7 +647,7 @@ in
         in
         (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           publishers.github-release.default = {
             repository = "owner/project";
             assets = {
@@ -653,7 +673,7 @@ in
     "test GitHub Release assets need a flake output" = {
       expr = succeeds (mkRelease {
         sourceRoot = fixtureRoot;
-        versionFiles.cargo.example.cargoToml = cargoToml;
+        versionFiles.cargo.example = exampleCargo;
         publishers.github-release.default = {
           repository = "owner/project";
           assets.fake = "/nix/store/00000000000000000000000000000000-fake/bin/fake";
@@ -666,7 +686,7 @@ in
       expr =
         (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           imports = [ publisher ];
           publishers.oci-image.default = {
             repository = "ghcr.io/owner/project";
@@ -696,7 +716,7 @@ in
       expr =
         (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           imports = [ publisher ];
           publishers.oci-helm.default = {
             repository = "ghcr.io/owner/charts/project";
@@ -724,7 +744,7 @@ in
       expr = map
         (helm: succeeds (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           imports = [ publisher ];
           publishers.oci-helm.default = {
             repository = "ghcr.io/owner/charts/project";
@@ -750,7 +770,7 @@ in
       expr =
         (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           imports = [ publisher ];
           publishers.cargo.default = {
             name = "My_Crate";
@@ -776,7 +796,7 @@ in
       expr = map
         (cargo: succeeds (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           imports = [ publisher ];
           publishers.cargo.default = {
             name = "my-crate";
@@ -812,7 +832,7 @@ in
         map
           (other: succeeds (mkRelease {
             sourceRoot = fixtureRoot;
-            versionFiles.cargo.example.cargoToml = cargoToml;
+            versionFiles.cargo.example = exampleCargo;
             imports = [ publisher ];
             publishers.cargo = {
               default = cargo "my-crate" "sparse+https://index.crates.io/";
@@ -831,7 +851,7 @@ in
       expr =
         (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           imports = [ publisher ];
           publishers.python.default = pythonPublisher;
         }).publishers.python.default;
@@ -854,7 +874,7 @@ in
       expr = map
         (python: succeeds (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           imports = [ publisher ];
           publishers.python.default = pythonPublisher // python;
         }).publishers.python)
@@ -876,7 +896,7 @@ in
       expr = map
         (other: succeeds (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           imports = [ publisher ];
           publishers.python.default = pythonPublisher;
           publishers.python.other = pythonPublisher // other;
@@ -901,7 +921,7 @@ in
         (publishers: succeeds (mkRelease (lib.recursiveUpdate
           {
             sourceRoot = fixtureRoot;
-            versionFiles.cargo.example.cargoToml = cargoToml;
+            versionFiles.cargo.example = exampleCargo;
             imports = [ publisher ];
             publishers.oci-helm.default = {
               repository = "ghcr.io/owner/charts/project";
@@ -950,7 +970,7 @@ in
       expr = map
         (token: succeeds (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           publishers.github-release.default = {
             repository = "owner/project";
             inherit token;
@@ -972,7 +992,7 @@ in
       expr =
         (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           imports = [ publisher ];
           publishers.oci-image.default = {
             repository = "europe-docker.pkg.dev/project/repo/image";
@@ -988,7 +1008,7 @@ in
       expr = map
         (oci: succeeds (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           imports = [ publisher ];
           publishers.oci-image.default = {
             repository = "ghcr.io/owner/project";
@@ -1045,7 +1065,7 @@ in
       expr = map
         (others: succeeds (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           imports = [ publisher ];
           publishers.oci-image = lib.mapAttrs
             (_name: oci: {
@@ -1107,7 +1127,7 @@ in
       expr = map
         (other: succeeds (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           publishers.github-release.default.repository = "owner/project";
           publishers.github-release.other = { after = [ ]; } // other;
         }).publishers)
@@ -1125,7 +1145,7 @@ in
       expr = builtins.removeAttrs
         (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           imports = [ publisher ];
           publishers.npm.default = npmPublisher // { registry = "https://registry.npmjs.org/"; };
         }).publishers.npm.default [ "package" ];
@@ -1148,7 +1168,7 @@ in
       expr = map
         (npm: succeeds (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           imports = [ publisher ];
           publishers.npm.default = removeAttrs npmPublisher (npm.remove or [ ]) // removeAttrs npm [ "remove" ];
         }).publishers.npm)
@@ -1224,7 +1244,7 @@ in
     "test an unset npm tag stays out of the declaration" = {
       expr = (mkRelease {
         sourceRoot = fixtureRoot;
-        versionFiles.cargo.example.cargoToml = cargoToml;
+        versionFiles.cargo.example = exampleCargo;
         publishers.npm.default = npmPublisher // { tag = null; aliases = [ ]; };
       }).publishers.npm.default ? tag;
       expected = false;
@@ -1234,7 +1254,7 @@ in
       expr = map
         (other: succeeds (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           imports = [ publisher ];
           publishers.npm = { default = npmPublisher; other = npmPublisher // other; };
         }).publishers.npm)
@@ -1253,7 +1273,7 @@ in
       expr = {
         githubDefault = (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           imports = [ publisher ];
           publishers.oci-image.image = imagePublisher;
           publishers.oci-helm.chart = {
@@ -1265,14 +1285,14 @@ in
         }).publishers.github-release.default.after;
         githubOverride = (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           imports = [ publisher ];
           publishers.github-release.default.after = [ ];
           publishers.oci-image.image = imagePublisher;
         }).publishers.github-release.default.after;
         rewrittenBefore = (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           imports = [ publisher ];
           publishers.github-release.default.after = [ ];
           publishers.oci-image.image = imagePublisher // {
@@ -1362,7 +1382,7 @@ in
     "test a release needs no publishers" = {
       expr = (mkRelease {
         sourceRoot = fixtureRoot;
-        versionFiles.cargo.example.cargoToml = cargoToml;
+        versionFiles.cargo.example = exampleCargo;
       }).publishers;
       expected = {
         github-release = { };
@@ -1385,7 +1405,7 @@ in
           };
           publishers = (mkRelease {
             sourceRoot = fixtureRoot;
-            versionFiles.cargo.example.cargoToml = cargoToml;
+            versionFiles.cargo.example = exampleCargo;
             publishers.oci.legacy = ociPublisher "ghcr.io/owner/legacy";
             publishers.oci-image.current = ociPublisher "ghcr.io/owner/current";
           }).publishers;
@@ -1403,7 +1423,7 @@ in
     "test duplicate publishers.oci and publishers.oci-image names fail normally" = {
       expr = succeeds (mkRelease {
         sourceRoot = fixtureRoot;
-        versionFiles.cargo.example.cargoToml = cargoToml;
+        versionFiles.cargo.example = exampleCargo;
         publishers.oci.default = {
           repository = "ghcr.io/owner/legacy";
           platforms."linux/amd64" = image;
@@ -1418,7 +1438,7 @@ in
     "test publishers.helm is not an alias" = {
       expr = succeeds (mkRelease {
         sourceRoot = fixtureRoot;
-        versionFiles.cargo.example.cargoToml = cargoToml;
+        versionFiles.cargo.example = exampleCargo;
         publishers.helm.default = {
           repository = "ghcr.io/owner/charts/project";
           chart = image;
@@ -2029,7 +2049,7 @@ in
         let
           release = {
             sourceRoot = fixtureRoot;
-            versionFiles.cargo.example.cargoToml = cargoToml;
+            versionFiles.cargo.example = exampleCargo;
             imports = [ publisher ];
             publishers.github-release.default.after = [ ];
             publishers.oci-image.image = imagePublisher // {
@@ -2065,7 +2085,7 @@ in
       expr = map
         (settings: succeeds (mkRelease ({
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           publishers.oci-image.default = imagePublisher // { tags = [ ]; } // settings.image;
         } // builtins.removeAttrs settings [ "image" ])).publishers.oci-image)
         [
@@ -2084,7 +2104,7 @@ in
       expr = map
         (oci: succeeds (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           publishers.oci-image.default = imagePublisher // oci;
         }).publishers.oci-image)
         [
@@ -2100,7 +2120,7 @@ in
       expr = map
         (aliases: succeeds (mkRelease {
           sourceRoot = fixtureRoot;
-          versionFiles.cargo.example.cargoToml = cargoToml;
+          versionFiles.cargo.example = exampleCargo;
           impure = true;
           publishers.npm.default = npmPublisher // {
             tag = "pr";
@@ -2120,7 +2140,7 @@ in
         let
           release = {
             sourceRoot = fixtureRoot;
-            versionFiles.cargo.example.cargoToml = cargoToml;
+            versionFiles.cargo.example = exampleCargo;
             analyzer.gitmoji.enable = true;
             publishers.github-release.default.repository = "owner/project";
             publishers.oci-image.app = {
@@ -2147,7 +2167,7 @@ in
           });
           main = mkBareRelease {
             sourceRoot = fixtureRoot;
-            versionFiles.cargo.example.cargoToml = cargoToml;
+            versionFiles.cargo.example = exampleCargo;
             analyzer.gitmoji.enable = true;
             impure = true;
             publishers.oci-image.app = {
