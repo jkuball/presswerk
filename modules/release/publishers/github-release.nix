@@ -22,9 +22,10 @@
           };
 
           repository = mkOption {
-            type = types.strMatching "[^/]+/[^/]+";
+            type = types.nullOr (types.strMatching "[^/]+/[^/]+");
+            default = null;
             example = "owner/project";
-            description = "GitHub repository in owner/name form.";
+            description = "GitHub repository in owner/name form. If unset, the CLI takes it from `tag.remote` when its HTTPS or SSH URL points to the host of `apiUrl` (github.com for api.github.com). An explicit repository may differ from the tag remote.";
           };
 
           body = mkOption {
@@ -60,11 +61,12 @@
           cycleHint = lib.mkIf
             (!options.after.isDefined || options.after.highestPrio >= 1500)
             (lib.mkDefault "github-release.${name}.after defaults to every other publisher; set it explicitly to change that");
-          declaration = { inherit (config) apiUrl repository body token assets; };
+          declaration = { inherit (config) apiUrl body token assets; }
+            // lib.optionalAttrs (config.repository != null) { inherit (config) repository; };
           # One repository has one release per tag.
           claims = [{
             # GitHub names are case-insensitive, so `Owner/Project` is `owner/project`.
-            destination = "${lib.removeSuffix "/" config.apiUrl}/repos/${lib.toLower config.repository}";
+            destination = "${lib.removeSuffix "/" config.apiUrl}/repos/${if config.repository == null then "<tag.remote>" else lib.toLower config.repository}";
             key = tagFormat;
           }];
         };
