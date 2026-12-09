@@ -9,7 +9,8 @@
 - 🐛 `plan` and `prepare` now report a release commit without its changelog section as invalid and
   say to revert it, instead of waiting for it to be published.
 - 🐛 `plan` and `prepare` now take only the crate's own entry in `Cargo.lock`, the one without a
-  `source`, instead of a registry package with the same name.
+  `source`, and `prepare` refuses to change its version while an external package of the same name
+  is referenced in the lock file.
 
 ## [0.27.0] - 2026-12-08
 
