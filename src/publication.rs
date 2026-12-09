@@ -316,6 +316,10 @@ impl GitTagPublisher {
         })
     }
 
+    fn remote_label(&self) -> Cow<'_, str> {
+        redact_url_userinfo(&self.remote)
+    }
+
     fn transport_command(&self) -> Result<Command, PublicationError> {
         let policy = Command::new("git")
             .current_dir(&self.repository)
@@ -365,7 +369,7 @@ impl GitTagPublisher {
         if !output.status.success() {
             return Err(PublicationError::new(format!(
                 "could not inspect Git tag {tag:?} on remote {:?}: {}",
-                self.remote,
+                self.remote_label(),
                 git_failure(&output)
             )));
         }
@@ -373,7 +377,7 @@ impl GitTagPublisher {
         let output = std::str::from_utf8(&output.stdout).map_err(|error| {
             PublicationError::new(format!(
                 "remote {:?} returned non-UTF-8 tag state: {error}",
-                self.remote
+                self.remote_label()
             ))
         })?;
         let mut direct = None;
@@ -382,13 +386,13 @@ impl GitTagPublisher {
             let (oid, name) = line.split_once('\t').ok_or_else(|| {
                 PublicationError::new(format!(
                     "remote {:?} returned malformed tag state for {tag:?}",
-                    self.remote
+                    self.remote_label()
                 ))
             })?;
             let oid = Oid::from_str(oid).map_err(|error| {
                 PublicationError::new(format!(
                     "remote {:?} returned an invalid object ID for {tag:?}: {error}",
-                    self.remote
+                    self.remote_label()
                 ))
             })?;
             if name == reference {
@@ -398,7 +402,7 @@ impl GitTagPublisher {
             } else {
                 return Err(PublicationError::new(format!(
                     "remote {:?} returned unexpected reference {name:?} for {tag:?}",
-                    self.remote
+                    self.remote_label()
                 )));
             }
         }
@@ -408,7 +412,7 @@ impl GitTagPublisher {
             (Some(_), Some(commit)) => Ok(Some(RemoteTag::Annotated(commit))),
             (None, Some(_)) => Err(PublicationError::new(format!(
                 "remote {:?} returned a peeled tag without {reference}",
-                self.remote
+                self.remote_label()
             ))),
         }
     }
@@ -501,11 +505,13 @@ impl TagPublisher for GitTagPublisher {
             Some(RemoteTag::Annotated(actual)) if actual == expected => RemoteState::Matching,
             Some(RemoteTag::Annotated(actual)) => RemoteState::Conflicting(format!(
                 "annotated Git tag {:?} on remote {:?} points to {actual}, expected {expected}",
-                release.tag, self.remote
+                release.tag,
+                self.remote_label()
             )),
             Some(RemoteTag::Lightweight(actual)) => RemoteState::Conflicting(format!(
                 "Git tag {:?} on remote {:?} is lightweight and points to {actual}",
-                release.tag, self.remote
+                release.tag,
+                self.remote_label()
             )),
         })
     }
@@ -540,7 +546,7 @@ impl TagPublisher for GitTagPublisher {
             RemoteState::Missing => Err(PublicationError::new(format!(
                 "could not push Git tag {:?} to remote {:?}: {}",
                 release.tag,
-                self.remote,
+                self.remote_label(),
                 git_failure(&output)
             ))),
         }
@@ -555,6 +561,13 @@ fn read_tagger(repository: &Repository) -> Result<Signature<'static>, Publicatio
              `publish`"
         ))
     })
+}
+
+fn redact_url_userinfo(text: &str) -> Cow<'_, str> {
+    static USERINFO: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"://[^/\s?#]*@").expect("valid URL userinfo pattern")
+    });
+    USERINFO.replace_all(text, "://[redacted]@")
 }
 
 /// Why a git command failed: its exit status, what it printed on stderr, and the refs a porcelain
@@ -574,7 +587,7 @@ fn git_failure(output: &std::process::Output) -> String {
         format!(
             "git exited with {}:\n  {}",
             output.status,
-            details.join("\n  ")
+            redact_url_userinfo(&details.join("\n  "))
         )
     }
 }
