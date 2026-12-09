@@ -2922,6 +2922,7 @@ fn finds_the_pending_release_below_several_commits() {
     repository.annotated_tag("v0.1.0");
     repository.write("feature", "implemented\n");
     repository.commit("✨ Add a feature");
+    repository.write("CHANGELOG.md", "## [0.2.0] - 2026-11-19\n");
     let pending = repository.commit_version("0.2.0", "🔖 Release v0.2.0");
     let missing = fake_tag(RemoteState::Missing);
 
@@ -2957,6 +2958,7 @@ fn finds_a_pending_pre_release_above_the_previous_one() {
     repository.annotated_tag("v1.4.0-rc.1");
     repository.write("fix", "fixed\n");
     repository.commit("🐛 Fix a bug");
+    repository.write("CHANGELOG.md", "## [1.4.0-rc.2] - 2026-11-19\n");
     let pending = repository.commit_version("1.4.0-rc.2", "🔖 Release v1.4.0-rc.2");
     repository.write("feature", "implemented\n");
     let candidate = repository.commit("✨ Add a feature");

@@ -1096,6 +1096,30 @@ fn a_release_tagged_on_only_one_side_is_not_pending() {
 }
 
 #[test]
+fn plan_and_prepare_report_a_missing_changelog_section_in_the_pending_commit() {
+    let (repository, prepared, _remote) = pending_repository_with(&tag_only_flake());
+    repository.write("CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n");
+    repository.git(["commit", "--amend", "--all", "--no-edit"]);
+    let pending = repository.head();
+    let expected = format!(
+        "error: invalid release commit v0.1.0 at {}: CHANGELOG.md has no changelog section for version 0.1.0; revert the release commit\n",
+        &pending[..7]
+    );
+    assert_eq!(
+        failure(&presswerk_in(repository.path(), &["plan"])),
+        expected
+    );
+    // Adding the section in a later commit cannot repair the invalid release commit.
+    repository.git(["checkout", &prepared, "--", "CHANGELOG.md"]);
+    let head = repository.commit("📝 Add the missing changelog section");
+    assert_eq!(
+        failure(&presswerk_in(repository.path(), &["prepare"])),
+        expected
+    );
+    assert_eq!(repository.head(), head);
+}
+
+#[test]
 fn prepare_refuses_a_pending_base_before_computing_the_next_release() {
     let (repository, pending, _remote) = pending_repository();
     let changelog = std::fs::read_to_string(repository.path().join("CHANGELOG.md")).unwrap();
