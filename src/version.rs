@@ -9,7 +9,7 @@ use jsonc_parser::{CollectOptions, ParseOptions, parse_to_ast};
 use semver::Version;
 use std::error::Error;
 use std::fmt;
-use toml_edit::{Document, Item, Table, Value};
+use toml_edit::{Document, Item, Value};
 
 pub trait VersionFileWriter {
     fn path(&self) -> &str;
@@ -323,34 +323,18 @@ impl VersionFileWriter for CargoLockVersionFile {
 
     fn read_version(&self, contents: &str) -> Result<Version, VersionFileError> {
         let document = parse_toml(&self.path, contents)?;
-        let package = cargo_package(document.as_item(), &self.path, &self.cargo_lock)?;
-        let version = package
-            .get("version")
-            .and_then(Item::as_str)
-            .ok_or_else(|| {
-                VersionFileError::Invalid(format!(
-                    "package {} in {} has no string version",
-                    self.cargo_lock, self.path
-                ))
-            })?;
-        parse_version(&self.path, version)
+        let item = cargo_version_item(document.as_item(), &self.path, &self.cargo_lock, None)?;
+        parse_version(&self.path, item.as_str().unwrap_or_default())
     }
 
     fn write_spelled(&self, contents: &str, spelled: &str) -> Result<String, VersionFileError> {
         let document = parse_toml(&self.path, contents)?;
-        let package = cargo_package(document.as_item(), &self.path, &self.cargo_lock)?;
-        let item = package.get("version").ok_or_else(|| {
-            VersionFileError::Invalid(format!(
-                "package {} in {} has no version",
-                self.cargo_lock, self.path
-            ))
-        })?;
-        if !item.is_str() {
-            return Err(VersionFileError::Invalid(format!(
-                "package {} in {} has no string version",
-                self.cargo_lock, self.path
-            )));
-        }
+        let item = cargo_version_item(
+            document.as_item(),
+            &self.path,
+            &self.cargo_lock,
+            Some(spelled),
+        )?;
         replace_string(&self.path, contents, item, spelled)
     }
 }
@@ -365,20 +349,15 @@ pub struct CargoWorkspaceLock {
 
 impl CargoWorkspaceLock {
     /// The version items of all packages, each with its package name.
-    fn versions<'a>(&self, document: &'a Item) -> Result<Vec<(&str, &'a Item)>, VersionFileError> {
+    fn versions<'a>(
+        &self,
+        document: &'a Item,
+        next: Option<&str>,
+    ) -> Result<Vec<(&str, &'a Item)>, VersionFileError> {
         self.packages
             .iter()
             .map(|name| {
-                let package = cargo_package(document, &self.path, name)?;
-                let item = package
-                    .get("version")
-                    .filter(|item| item.is_str())
-                    .ok_or_else(|| {
-                        VersionFileError::Invalid(format!(
-                            "package {name} in {} has no string version",
-                            self.path
-                        ))
-                    })?;
+                let item = cargo_version_item(document, &self.path, name, next)?;
                 Ok((name.as_str(), item))
             })
             .collect()
@@ -393,7 +372,7 @@ impl VersionFileWriter for CargoWorkspaceLock {
     fn read_version(&self, contents: &str) -> Result<Version, VersionFileError> {
         let document = parse_toml(&self.path, contents)?;
         let mut expected: Option<(&str, Version)> = None;
-        for (name, item) in self.versions(document.as_item())? {
+        for (name, item) in self.versions(document.as_item(), None)? {
             let version = parse_version(&self.path, item.as_str().unwrap_or_default())?;
             match &expected {
                 None => expected = Some((name, version)),
@@ -414,7 +393,7 @@ impl VersionFileWriter for CargoWorkspaceLock {
     fn write_spelled(&self, contents: &str, spelled: &str) -> Result<String, VersionFileError> {
         let document = parse_toml(&self.path, contents)?;
         let mut spans = self
-            .versions(document.as_item())?
+            .versions(document.as_item(), Some(spelled))?
             .into_iter()
             .map(|(_, item)| {
                 item.as_value().and_then(Value::span).ok_or_else(|| {
@@ -692,28 +671,53 @@ fn find_item(mut item: &Item, segments: Vec<String>) -> Option<&Item> {
     Some(item)
 }
 
-fn cargo_package<'a>(
+fn cargo_version_item<'a>(
     document: &'a Item,
     path: &str,
     name: &str,
-) -> Result<&'a Table, VersionFileError> {
+    next: Option<&str>,
+) -> Result<&'a Item, VersionFileError> {
     let packages = document
         .as_table_like()
         .and_then(|document| document.get("package"))
         .and_then(Item::as_array_of_tables)
         .ok_or_else(|| VersionFileError::Invalid(format!("{path} has no package entries")))?;
-    let mut matching = packages.iter().filter(|package| {
-        !package.contains_key("source") && package.get("name").and_then(Item::as_str) == Some(name)
-    });
-    let package = matching.next().ok_or_else(|| {
+    let named = || {
+        packages
+            .iter()
+            .filter(|package| package.get("name").and_then(Item::as_str) == Some(name))
+    };
+    let mut local = named().filter(|package| !package.contains_key("source"));
+    let package = local.next().ok_or_else(|| {
         VersionFileError::Invalid(format!("{path} has no local package named {name}"))
     })?;
-    if matching.next().is_some() {
+    if local.next().is_some() {
         return Err(VersionFileError::Invalid(format!(
             "{path} has more than one local package named {name}"
         )));
     }
-    Ok(package)
+    let item = package
+        .get("version")
+        .filter(|item| item.is_str())
+        .ok_or_else(|| {
+            VersionFileError::Invalid(format!("package {name} in {path} has no string version"))
+        })?;
+    // Cargo qualifies dependencies by version or source when package names collide.
+    if let Some(next) = next
+        && item.as_str() != Some(next)
+        && named().any(|package| package.contains_key("source"))
+        && packages
+            .iter()
+            .filter_map(|package| package.get("dependencies").and_then(Item::as_array))
+            .flatten()
+            .filter_map(Value::as_str)
+            .any(|dependency| dependency.split_ascii_whitespace().next() == Some(name))
+    {
+        return Err(VersionFileError::Invalid(format!(
+            "cannot change {name} to {next} in {path}: dependency references to {name} may need updating because an external package has the same name"
+        )));
+    }
+    Ok(item)
 }
 
 #[derive(Debug)]
