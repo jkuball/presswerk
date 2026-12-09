@@ -1327,6 +1327,14 @@ fn validate_candidate(
             repository_path.display()
         ))
     })?;
+    let tree = repository
+        .find_commit(commit)
+        .and_then(|commit| commit.tree())
+        .map_err(|error| {
+            PublicationError::new(format!("could not read release tree at {commit}: {error}"))
+        })?;
+    crate::preparation::ensure_version_files_match(&repository, &tree, declaration)
+        .map_err(|error| PublicationError::new(format!("{error:#}")))?;
     let final_base = final_base(&repository, commit, declaration)?;
     let range = final_base
         .as_ref()

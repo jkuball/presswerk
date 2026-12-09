@@ -1010,9 +1010,7 @@ fn plan_builds_on_a_pending_release_that_prepare_refuses_to_build_on() {
     assert_eq!(repository.head(), merge);
 }
 
-#[test]
-fn a_release_tagged_on_only_one_side_is_not_pending() {
-    // Without publishers, a published predecessor is complete once its tag is on the remote.
+fn tag_only_flake() -> String {
     let flake = RELEASE_FLAKE.replace(
         r#"publishers."github-release".default = {
         apiUrl = "https://api.github.com";
@@ -1022,7 +1020,32 @@ fn a_release_tagged_on_only_one_side_is_not_pending() {
         r#"publishers."github-release" = { };"#,
     );
     assert_ne!(flake, RELEASE_FLAKE);
-    let (repository, pending, _remote) = pending_repository_with(&flake);
+    flake
+}
+
+#[test]
+fn publish_checks_the_version_files_in_the_new_release_commit() {
+    let (repository, prepared, _remote) = pending_repository_with(&tag_only_flake());
+    repository.git(["checkout", "HEAD^", "--", "Cargo.lock"]);
+    repository.git(["commit", "--amend", "--no-edit"]);
+    // Only the working tree has the correct lock file.
+    repository.git(["restore", "--source", &prepared, "Cargo.lock"]);
+
+    let stderr = failure(&presswerk_in(repository.path(), &["publish"]));
+    assert!(
+        stderr.contains(
+            "version files disagree: Cargo.toml contains 0.1.0, but Cargo.lock contains 0.0.0"
+        ),
+        "{stderr}"
+    );
+    assert_eq!(repository.git(["tag", "--list"]), "");
+    assert_eq!(repository.git(["ls-remote", "--tags", "origin"]), "");
+}
+
+#[test]
+fn a_release_tagged_on_only_one_side_is_not_pending() {
+    // Without publishers, a published predecessor is complete once its tag is on the remote.
+    let (repository, pending, _remote) = pending_repository_with(&tag_only_flake());
     repository.write("second", "implemented\n");
     repository.commit("✨ Add the second feature");
 
