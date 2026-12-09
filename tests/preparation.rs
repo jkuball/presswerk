@@ -43,6 +43,7 @@ fn declaration(version: &str) -> ReleaseDeclaration {
         })],
         tag: Tag {
             format: "v{version}".into(),
+            remote: "origin".into(),
         },
         analyzer: Analyzer::Gitmoji {
             gitmoji: GitmojiAnalyzer {

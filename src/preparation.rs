@@ -149,7 +149,7 @@ fn build_head_plan(
                 candidate,
                 previous_version,
                 declaration,
-                "origin",
+                &declaration.tag.remote,
                 trusted_predecessor.as_ref(),
             );
             if let Some(entry) = &other_entry {

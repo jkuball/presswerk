@@ -22,6 +22,7 @@ fn evaluated(repository: &GitRepo, version: &str) -> EvaluatedReleaseDeclaration
             version_files: Vec::new(),
             tag: Tag {
                 format: "v{version}".into(),
+                remote: "origin".into(),
             },
             analyzer: Analyzer::Gitmoji {
                 gitmoji: GitmojiAnalyzer {

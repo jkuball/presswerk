@@ -320,7 +320,14 @@ impl GitTagPublisher {
         let reference = format!("refs/tags/{tag}");
         let peeled = format!("{reference}^{{}}");
         let output = Command::new("git")
-            .args(["ls-remote", "--tags", &self.remote, &reference, &peeled])
+            .args([
+                "ls-remote",
+                "--tags",
+                "--",
+                &self.remote,
+                &reference,
+                &peeled,
+            ])
             .current_dir(&self.repository)
             .env("GIT_TERMINAL_PROMPT", "0")
             .output()
@@ -485,7 +492,7 @@ impl TagPublisher for GitTagPublisher {
 
         let reference = format!("refs/tags/{0}:refs/tags/{0}", release.tag);
         let output = Command::new("git")
-            .args(["push", "--porcelain", &self.remote, &reference])
+            .args(["push", "--porcelain", "--", &self.remote, &reference])
             .current_dir(&self.repository)
             .env("GIT_TERMINAL_PROMPT", "0")
             .output()
@@ -660,7 +667,7 @@ pub fn publish(
     publish_to_remote(
         repository_path.as_ref(),
         revision,
-        "origin",
+        None,
         &GitCliffAnalyzer,
         jobs,
         fail_fast,
@@ -668,10 +675,11 @@ pub fn publish(
     )
 }
 
-pub fn publish_to_remote(
+/// Publish to the declared tag remote unless the caller explicitly overrides it.
+pub fn publish_to_remote<'a>(
     repository_path: &Path,
     revision: &str,
-    remote: &str,
+    remote: impl Into<Option<&'a str>>,
     analyzer: &dyn Analyzer,
     jobs: NonZeroUsize,
     fail_fast: bool,
@@ -685,6 +693,7 @@ pub fn publish_to_remote(
         .map_err(|error| PublicationError::new(error.to_string()))?;
     let commit = evaluated.commit;
     let declaration = evaluated.declaration;
+    let remote = remote.into().unwrap_or(&declaration.tag.remote);
     // Read the secrets first, so that nothing printed from here on can show one. Whether all are
     // set only matters for a release commit.
     let session = Session::for_declaration(&declaration);

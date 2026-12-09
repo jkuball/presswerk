@@ -1120,6 +1120,28 @@ fn plan_and_prepare_report_a_missing_changelog_section_in_the_pending_commit() {
 }
 
 #[test]
+fn plan_prepare_and_publish_use_the_declared_tag_remote() {
+    let flake =
+        tag_only_flake().replace("tag.format =", r#"tag.remote = "canonical"; tag.format ="#);
+    let (repository, pending, _remote) = pending_repository_with(&flake);
+    repository.git(["remote", "rename", "origin", "canonical"]);
+
+    for command in ["plan", "prepare", "publish"] {
+        let output = presswerk_in(repository.path(), &[command]);
+        assert!(
+            output.status.success(),
+            "{command}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert!(
+        repository
+            .git(["ls-remote", "--tags", "canonical"])
+            .contains(&format!("{pending}\trefs/tags/v0.1.0^{{}}"))
+    );
+}
+
+#[test]
 fn prepare_refuses_a_pending_base_before_computing_the_next_release() {
     let (repository, pending, _remote) = pending_repository();
     let changelog = std::fs::read_to_string(repository.path().join("CHANGELOG.md")).unwrap();

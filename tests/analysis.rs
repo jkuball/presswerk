@@ -23,6 +23,7 @@ fn conventional(catalog: ConventionalCatalog) -> declaration::Analyzer {
 fn tag() -> Tag {
     Tag {
         format: "v{version}".into(),
+        remote: "origin".into(),
     }
 }
 
