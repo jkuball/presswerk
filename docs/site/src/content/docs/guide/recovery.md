@@ -166,9 +166,15 @@ version-changing release commit can publish that version.
 
 A commit that changes the version without adding its section to the changelog, typically a version
 bump written by hand, is still a release commit, but `publish` refuses it. `plan` and `prepare`
-report it as an invalid release commit and stop. Adding the section in a later commit does not help,
-for the same reason a [fixup](#candidate-checks-fail) does not: only the version-changing commit can
-publish its version.
+report it as an invalid release commit and stop, also when the changelog file is missing:
+
+```console
+$ presswerk plan
+error: invalid release commit v0.3.0 at 7b3e5f1: CHANGELOG.md has no changelog section for version 0.3.0; revert the release commit
+```
+
+Adding the section in a later commit does not help, for the same reason a
+[fixup](#candidate-checks-fail) does not: only the version-changing commit can publish its version.
 
 Revert it as shown above, then let `prepare` create the release commit:
 
