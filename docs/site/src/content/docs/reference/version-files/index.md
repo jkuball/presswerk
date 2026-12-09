@@ -6,11 +6,13 @@ description: The files in your repository that carry the version, and how Pressw
 A version file is a file in your repository that carries the project's version, such as
 `Cargo.toml`. Presswerk uses version files in two directions:
 
-- **Reading.** Each version file defines the release's [`version`](/reference/options/#version)
-  with the version it carries. The module system merges these definitions like any others, so every
-  version file must carry the same version: if two disagree, their definitions conflict and the flake
-  fails to evaluate, naming both files. The CLI also checks files that the flake does not read, such
-  as `Cargo.lock`, and refuses to plan or prepare if one of them disagrees.
+- **Reading.** Each version file that the flake can read defines the release's
+  [`version`](/reference/options/#version) with the version it carries. The module system merges
+  these definitions like any others, so every version file must carry the same version: if two
+  disagree, their definitions conflict and the flake fails to evaluate, naming both files. The
+  flake cannot read two kinds of files: the `Cargo.lock` of a [Cargo workspace](#cargo) and
+  [regex](#regex) files. The CLI checks them instead: `plan` and `prepare` refuse to go on, and
+  `publish` refuses a new release, if one of them disagrees.
 - **Writing.** `prepare` writes the new version into every version file and commits them together in
   the release commit.
 
@@ -36,8 +38,10 @@ derivations that much of your build depends on.
 ## Cargo
 
 [`versionFiles.cargo`](/reference/options/#versionFiles.cargo) declares one entry per
-crate. The flake reads `package.version` from the crate's `Cargo.toml`. Presswerk writes that field
-and the crate's package entry in `Cargo.lock`, and checks that both carry the same version.
+crate. The flake reads `package.version` from the crate's `Cargo.toml` and the version of the
+crate's package entry in `Cargo.lock`: the `[[package]]` whose `name` is the `crate` and that has no
+`source`. Both define the version, so a stale lock file fails evaluation like any other version file
+that disagrees. Presswerk writes both.
 
 ```nix presswerk-module
 versionFiles.cargo.my-crate = { };
@@ -49,8 +53,9 @@ For a workspace whose members inherit one version,
 entry per workspace. Its name is only a label. The flake reads `workspace.package.version` from the
 workspace root's `Cargo.toml`. Presswerk writes that field, resolves `workspace.members`
 (including globs, whose matches `workspace.exclude` removes), and writes the `Cargo.lock` package
-entry of every member with `version.workspace = true`, including a root package. It checks that all
-of them carry the same version. Presswerk does not add the members that Cargo adds implicitly through path
+entry of every member with `version.workspace = true`, including a root package. Rebuilding this
+member list in Nix is out of reach, so the flake does not read the workspace's `Cargo.lock`; the CLI
+checks that all of its entries carry the same version. Presswerk does not add the members that Cargo adds implicitly through path
 dependencies; list them in `workspace.members`. Unless `cargoLock` says otherwise, the
 `Cargo.lock` next to `cargoToml` is written.
 
@@ -123,9 +128,9 @@ versionFiles.regex.chart = {
 };
 ```
 
-Nix cannot evaluate this pattern, so the flake does not read a regex file. Like `Cargo.lock`, the
-CLI checks that it carries the same version, and a release needs another version file that the
-flake reads.
+Nix cannot evaluate this pattern, so the flake does not read a regex file. Like the `Cargo.lock` of
+a [Cargo workspace](#cargo), the CLI checks that it carries the same version, and a release needs
+another version file that the flake reads.
 
 ## Badge
 

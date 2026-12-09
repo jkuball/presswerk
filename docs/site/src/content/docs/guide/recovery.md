@@ -9,7 +9,9 @@ turn out to be unreleasable:
 
 - `publish` was interrupted after pushing the tag, and a publisher is left incomplete;
 - the checks for the release commit fail, so its locked contents cannot be released;
-- the declaration locked into it is wrong, for example a publisher with a wrong repository.
+- the declaration locked into it is wrong, for example a publisher with a wrong repository;
+- a release commit written by hand has no changelog section for its version, so `publish` refuses
+  it.
 
 Presswerk does not paper over this. Until the locked release is published or deliberately removed,
 `prepare` refuses to lock another one on top of it. Recovery is how you get the release chain moving
@@ -159,6 +161,24 @@ same version.
 
 Do not add a fixup commit directly on top of the pending version and try to publish it. Only the
 version-changing release commit can publish that version.
+
+## Invalid release commit
+
+A commit that changes the version without adding its section to the changelog, typically a version
+bump written by hand, is still a release commit, but `publish` refuses it. `plan` and `prepare`
+report it as an invalid release commit and stop. Adding the section in a later commit does not help,
+for the same reason a [fixup](#candidate-checks-fail) does not: only the version-changing commit can
+publish its version.
+
+Revert it as shown above, then let `prepare` create the release commit:
+
+```console
+$ git revert --no-edit RELEASE_COMMIT_SHA
+$ git push origin main
+```
+
+Because the invalid release commit has no tag, the release that `prepare` creates afterwards may
+get the same version.
 
 ## The previous release uses an unsupported declaration
 
