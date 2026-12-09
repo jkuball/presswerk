@@ -65,7 +65,7 @@ Your generated `src/main.rs` is enough for the exercise.
 
 ## 2. Declare the package and release
 
-Create `flake.nix`. Replace `YOUR-OWNER/YOUR-REPO` with the repository you created.
+Create `flake.nix`.
 
 ```nix title="flake.nix"
 {
@@ -85,7 +85,7 @@ Create `flake.nix`. Replace `YOUR-OWNER/YOUR-REPO` with the repository you creat
       presswerk.default = presswerk.lib.mkRelease {
         sourceRoot = self.outPath;
         versionFiles.cargo.YOUR-CRATE = { };
-        publishers.github-release.default.repository = "YOUR-OWNER/YOUR-REPO";
+        publishers.github-release.default = { };
         analyzer.gitmoji.enable = true;
       };
 
@@ -109,8 +109,9 @@ Create `flake.nix`. Replace `YOUR-OWNER/YOUR-REPO` with the repository you creat
 package during preparation, analyzes Gitmoji commits with the default catalog (declare
 `analyzer.conventional.enable = true;` instead for [Conventional Commits](/reference/analyzers/conventional-commits/)),
 writes `CHANGELOG.md`, and configures
-the default `GITHUB_TOKEN` secret for publication. The package takes its version from the release
-with `self.presswerk.default.version` instead of reading `Cargo.toml` again. The [options reference](/reference/options/)
+the default `GITHUB_TOKEN` secret for publication. The GitHub Release publisher takes its
+repository from the `origin` remote that you add below. The package takes its version from the
+release with `self.presswerk.default.version` instead of reading `Cargo.toml` again. The [options reference](/reference/options/)
 documents every supported authoring field.
 
 Lock and check the flake:
@@ -190,7 +191,8 @@ on pull requests.
 
 ## 4. Plan the first release
 
-Add your repository remote, then commit the complete project with a release-worthy Gitmoji subject:
+Add your repository remote as `origin`, the default [tag remote](../release-modes/#the-tag-remote),
+then commit the complete project with a release-worthy Gitmoji subject:
 
 ```console
 $ git remote add origin git@github.com:YOUR-OWNER/YOUR-REPO.git

@@ -92,8 +92,10 @@ Use these invariants throughout:
 
 ## Gather evidence first
 
-The examples on this page use the default tag format `v{version}`. If
-[`tag.format`](../../reference/options/#tag.format) is set, use the tags it produces instead.
+The examples on this page use the default tag format `v{version}` and the default tag remote
+`origin`. If [`tag.format`](../../reference/options/#tag.format) or
+[`tag.remote`](../../reference/options/#tag.remote) is set, use the tags and the remote they name
+instead.
 
 Record the branch tip, recent release commits, and tags before changing history:
 

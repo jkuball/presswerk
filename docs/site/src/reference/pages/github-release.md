@@ -9,6 +9,24 @@ your choice:
 }
 ```
 
+## Repository
+
+[`repository`](/reference/options/#publishers.github-release.name.repository) names the GitHub
+repository in `owner/name` form. Without it, the publisher asks Git for the URL of
+[`tag.remote`](/reference/options/#tag.remote) when it runs and takes the repository from that URL.
+This works only when the URL's host matches `apiUrl`: `github.com` for `https://api.github.com`,
+or the same host for GitHub Enterprise. Otherwise the publisher stops before it writes anything and
+asks for `repository`. `plan` shows the repository either way.
+
+```nix presswerk-module
+{
+  publishers.github-release.default = { };
+}
+```
+
+Presswerk does not check that `repository` names the repository of `tag.remote`, so the releases
+can live in a separate repository.
+
 ## Behavior
 
 Presswerk looks up the release for the tag. GitHub finds only published releases by tag, so when
