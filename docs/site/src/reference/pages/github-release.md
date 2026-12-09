@@ -14,6 +14,8 @@ your choice:
 [`repository`](/reference/options/#publishers.github-release.name.repository) names the GitHub
 repository in `owner/name` form. Without it, the publisher asks Git for the URL of
 [`tag.remote`](/reference/options/#tag.remote) when it runs and takes the repository from that URL.
+The URL may be `https://github.com/owner/project`, `git@github.com:owner/project`, or
+`ssh://git@github.com/owner/project`, each with or without `.git`.
 This works only when the URL's host matches `apiUrl`: `github.com` for `https://api.github.com`,
 or the same host for GitHub Enterprise. Otherwise the publisher stops before it writes anything and
 asks for `repository`. `plan` shows the repository either way.
