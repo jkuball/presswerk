@@ -13,10 +13,11 @@ your choice:
 
 [`repository`](/reference/options/#publishers.github-release.name.repository) names the GitHub
 repository in `owner/name` form. Without it, the publisher takes the repository from the URL of
-[`tag.remote`](/reference/options/#tag.remote) when it runs. For a remote name, that is the
-configured fetch URL, `remote.<name>.url`, before Git applies `insteadOf`; neither a `pushurl` nor
-`pushInsteadOf` selects the repository. An SSH alias or a mirror changes how Git connects, but not
-which repository `plan` shows and the publisher writes to. The URL may be `https://github.com/owner/project`, `git@github.com:owner/project`, or
+[`tag.remote`](/reference/options/#tag.remote) when it runs. A declared URL is taken as it is. For
+a remote name, it is the first configured fetch URL, `remote.<name>.url`, before Git rewrites it
+with `insteadOf`, so an SSH alias or a mirror changes only how Git connects, not which repository
+`plan` shows and the publisher writes to. A `pushurl` is not taken into account; if it points to
+another repository, set `repository`. The URL may be `https://github.com/owner/project`, `git@github.com:owner/project`, or
 `ssh://git@github.com/owner/project`, each with or without `.git`.
 
 ```nix presswerk-module
