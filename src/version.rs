@@ -703,17 +703,14 @@ fn cargo_package<'a>(
         .and_then(Item::as_array_of_tables)
         .ok_or_else(|| VersionFileError::Invalid(format!("{path} has no package entries")))?;
     let mut matching = packages.iter().filter(|package| {
-        package
-            .get("name")
-            .and_then(Item::as_str)
-            .is_some_and(|package_name| package_name == name)
+        !package.contains_key("source") && package.get("name").and_then(Item::as_str) == Some(name)
     });
-    let package = matching
-        .next()
-        .ok_or_else(|| VersionFileError::Invalid(format!("{path} has no package named {name}")))?;
+    let package = matching.next().ok_or_else(|| {
+        VersionFileError::Invalid(format!("{path} has no local package named {name}"))
+    })?;
     if matching.next().is_some() {
         return Err(VersionFileError::Invalid(format!(
-            "{path} has more than one package named {name}"
+            "{path} has more than one local package named {name}"
         )));
     }
     Ok(package)

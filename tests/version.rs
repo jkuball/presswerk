@@ -48,7 +48,7 @@ fn preserves_crlf_around_a_toml_version() {
 }
 
 #[test]
-fn writes_only_the_named_cargo_lock_package() {
+fn reads_and_writes_only_the_local_cargo_lock_package() {
     let writer = CargoLockVersionFile {
         path: "Cargo.lock".into(),
         cargo_lock: "example".into(),
@@ -56,15 +56,13 @@ fn writes_only_the_named_cargo_lock_package() {
     let contents = r#"version = 4
 
 [[package]]
-name = "dependency"
+name = "example"
 version = "9.9.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
 
 [[package]]
 name = "example"
 version = "1.2.3"
-dependencies = [
- "dependency",
-]
 "#;
 
     let written = writer
@@ -75,8 +73,7 @@ dependencies = [
         writer.read_version(&written).unwrap(),
         Version::new(2, 0, 0)
     );
-    assert!(written.contains("name = \"dependency\"\nversion = \"9.9.9\""));
-    assert!(written.contains("name = \"example\"\nversion = \"2.0.0\""));
+    assert_eq!(written, contents.replace("1.2.3", "2.0.0"));
 }
 
 #[test]
@@ -120,7 +117,7 @@ version = "2.0.0"
             .read_version(contents)
             .unwrap_err()
             .to_string()
-            .contains("more than one package")
+            .contains("more than one local package")
     );
 }
 
