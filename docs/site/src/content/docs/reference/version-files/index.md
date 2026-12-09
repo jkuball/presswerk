@@ -55,7 +55,8 @@ workspace root's `Cargo.toml`. Presswerk writes that field, resolves `workspace.
 (including globs, whose matches `workspace.exclude` removes), and writes the `Cargo.lock` package
 entry of every member with `version.workspace = true`, including a root package. Rebuilding this
 member list in Nix is out of reach, so the flake does not read the workspace's `Cargo.lock`; the CLI
-checks that all of its entries carry the same version. Presswerk does not add the members that Cargo adds implicitly through path
+checks that the local entries of these members, those without a `source`, carry the same version.
+Dependencies and members with their own version keep theirs. Presswerk does not add the members that Cargo adds implicitly through path
 dependencies; list them in `workspace.members`. Unless `cargoLock` says otherwise, the
 `Cargo.lock` next to `cargoToml` is written.
 
