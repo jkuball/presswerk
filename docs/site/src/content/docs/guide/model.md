@@ -91,7 +91,8 @@ For a new release, `publish` validates that:
 - the version is a valid SemVer successor of its parent;
 - the bump is at least what commit analysis requires;
 - the changelog contains the frozen section for that version;
-- every version file carries that version, including those the flake does not read;
+- every version file except a [badge](/reference/version-files/#badge) carries that version,
+  including those the flake does not read;
 - the previous release is complete;
 - the candidate's tag is missing rather than conflicting.
 

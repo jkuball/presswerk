@@ -4,12 +4,13 @@
 
 - 🐛 The flake now reads the `Cargo.lock` entry of each `versionFiles.cargo` crate as a version
   source, so a stale lock file fails evaluation.
-- 🐛 `publish` now checks every version file for a new release like `prepare` does, including the
-  `Cargo.lock` of a Cargo workspace and regex files.
+- 🐛 `publish` now checks every version file that carries the version for a new release like
+  `prepare` does, including the `Cargo.lock` of a Cargo workspace and regex files, but not a badge.
 - 🐛 `plan` and `prepare` now report a release commit without its changelog section as invalid and
   say to revert it, instead of waiting for it to be published.
 - 🐛 `plan` and `prepare` now take only the crate's own entry in `Cargo.lock`, the one without a
-  `source`, instead of a registry package with the same name.
+  `source`, and `prepare` refuses to change its version while an external package of the same name
+  is referenced in the lock file.
 
 ## [0.27.0] - 2026-12-08
 

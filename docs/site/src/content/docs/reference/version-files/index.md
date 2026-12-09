@@ -55,7 +55,8 @@ workspace root's `Cargo.toml`. Presswerk writes that field, resolves `workspace.
 (including globs, whose matches `workspace.exclude` removes), and writes the `Cargo.lock` package
 entry of every member with `version.workspace = true`, including a root package. Rebuilding this
 member list in Nix is out of reach, so the flake does not read the workspace's `Cargo.lock`; the CLI
-checks that all of its entries carry the same version. Presswerk does not add the members that Cargo adds implicitly through path
+checks that the local entries of these members, those without a `source`, carry the same version.
+Dependencies and members with their own version keep theirs. Presswerk does not add the members that Cargo adds implicitly through path
 dependencies; list them in `workspace.members`. Unless `cargoLock` says otherwise, the
 `Cargo.lock` next to `cargoToml` is written.
 
@@ -67,6 +68,17 @@ versionFiles.cargoWorkspace.backend.cargoToml = "backend/Cargo.toml";
 Members with their own version are not part of the workspace entry; declare them with
 `versionFiles.cargo` if they are released too. `versionFiles.cargo` never treats a workspace root
 specially: its name is always a crate name.
+
+`Cargo.lock` can also hold an external package with the same name as a local one, such as a
+registry crate. If another package depends on that name, Cargo refers to it with name and version,
+and Presswerk does not rewrite such references. `prepare` therefore refuses to change the version
+in that case, for example for a crate `itoa`:
+
+```text
+cannot change itoa to 0.2.0 in Cargo.lock: dependency references to itoa may need updating because an external package has the same name
+```
+
+Reading the version and writing the same version again still work.
 
 ## TOML and JSON
 
