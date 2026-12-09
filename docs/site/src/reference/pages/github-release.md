@@ -18,7 +18,13 @@ The URL may be `https://github.com/owner/project`, `git@github.com:owner/project
 `ssh://git@github.com/owner/project`, each with or without `.git`.
 This works only when the URL's host matches `apiUrl`: `github.com` for `https://api.github.com`,
 or the same host for GitHub Enterprise. Otherwise the publisher stops before it writes anything and
-asks for `repository`. `plan` shows the repository either way.
+asks for `repository`. `plan` shows the repository either way, declared or taken from the URL:
+
+```console
+publishers
+  github-release.default  owner/project
+    release  v1.2.0
+```
 
 ```nix presswerk-module
 {
