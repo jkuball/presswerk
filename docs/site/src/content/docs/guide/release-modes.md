@@ -45,8 +45,9 @@ helpers or `insteadOf` supply them. Error messages redact credentials in remote 
 Presswerk accesses `tag.remote` like an automated transport that you did not start yourself, under
 Git's [`protocol.allow`](https://git-scm.com/docs/git-config#Documentation/git-config.txt-protocolallow)
 policy for such transports. HTTPS, SSH, and the Git protocol work, while an unknown remote helper,
-such as `foo::…`, is refused. A local path works unless `protocol.file.allow` is configured. The
-release commit's declaration chooses the remote, so run `publish` only on commits you trust.
+such as `foo::…`, is refused. Local paths are allowed by default; an explicit `protocol.file.allow`
+or `protocol.allow` takes precedence. The release commit's declaration chooses the remote, so run
+`publish` only on commits you trust.
 
 ## What every mode must ensure
 
