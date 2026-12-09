@@ -316,10 +316,40 @@ impl GitTagPublisher {
         })
     }
 
+    fn transport_command(&self) -> Result<Command, PublicationError> {
+        let policy = Command::new("git")
+            .current_dir(&self.repository)
+            .args([
+                "config",
+                "--name-only",
+                "--get-regexp",
+                r"^protocol\.(file\.)?allow$",
+            ])
+            .output()
+            .map_err(|error| {
+                PublicationError::new(format!("could not read Git transport policy: {error}"))
+            })?;
+        let mut command = Command::new("git");
+        match policy.status.code() {
+            Some(0) => {}
+            // Keep local bare remotes available unless the user configured a policy.
+            Some(1) => {
+                command.args(["-c", "protocol.file.allow=always"]);
+            }
+            _ => return Err(PublicationError::new("could not read Git transport policy")),
+        }
+        command
+            .current_dir(&self.repository)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_PROTOCOL_FROM_USER", "0");
+        Ok(command)
+    }
+
     fn remote_target(&self, tag: &str) -> Result<Option<RemoteTag>, PublicationError> {
         let reference = format!("refs/tags/{tag}");
         let peeled = format!("{reference}^{{}}");
-        let output = Command::new("git")
+        let output = self
+            .transport_command()?
             .args([
                 "ls-remote",
                 "--tags",
@@ -328,8 +358,6 @@ impl GitTagPublisher {
                 &reference,
                 &peeled,
             ])
-            .current_dir(&self.repository)
-            .env("GIT_TERMINAL_PROMPT", "0")
             .output()
             .map_err(|error| {
                 PublicationError::new(format!("could not run git ls-remote: {error}"))
@@ -491,10 +519,9 @@ impl TagPublisher for GitTagPublisher {
         self.create_local_tag(release)?;
 
         let reference = format!("refs/tags/{0}:refs/tags/{0}", release.tag);
-        let output = Command::new("git")
+        let output = self
+            .transport_command()?
             .args(["push", "--porcelain", "--", &self.remote, &reference])
-            .current_dir(&self.repository)
-            .env("GIT_TERMINAL_PROMPT", "0")
             .output()
             .map_err(|error| PublicationError::new(format!("could not run git push: {error}")))?;
         if output.status.success() {
