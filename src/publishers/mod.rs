@@ -6,6 +6,7 @@
 //! with JSON in and out.
 
 pub mod cargo;
+pub mod github_comment;
 pub mod github_release;
 pub mod npm;
 pub mod oci;
@@ -32,6 +33,7 @@ pub const TYPES: &[Registration] = &[
     Registration::of::<github_release::GithubRelease>(),
     Registration::of::<cargo::Cargo>(),
     Registration::of::<python::Python>(),
+    Registration::of::<github_comment::GithubComment>(),
 ];
 
 /// One declared publisher of a release, such as one GitHub Release or one OCI repository.

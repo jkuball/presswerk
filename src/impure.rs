@@ -92,7 +92,7 @@ pub fn publish_impure(
     let given_version = with_prepared_version(repository_path, evaluated.commit, given_version)?;
 
     let mut embedded = Vec::new();
-    for (address, files) in &artifacts {
+    for ((address, slot), files) in &artifacts {
         let (registration, publisher) =
             declaration.publishers.get_mut(address).ok_or_else(|| {
                 PublicationError::new(format!(
@@ -105,6 +105,15 @@ pub fn publish_impure(
         let staged = stage(files)?;
         let stored = crate::artifacts::add(&staged.directory)
             .map_err(|error| PublicationError::new(format!("--artifact {address}: {error}")))?;
+        if let Some(slot) = slot {
+            let declared = publisher["files"].get_mut(slot).ok_or_else(|| {
+                PublicationError::new(format!("--artifact {address}: undeclared file {slot:?}"))
+            })?;
+            *declared = crate::publishers::stored_file(Path::new(&stored), &staged.files[0])
+                .map_err(PublicationError::new)?
+                .into();
+            continue;
+        }
         let versions =
             (registration.replace_artifacts)(publisher, &staged.files, Path::new(&stored))
                 .map_err(|error| PublicationError::new(format!("--artifact {address}: {error}")))?;
@@ -562,10 +571,10 @@ pub fn parse_variables(arguments: &[String]) -> Result<BTreeMap<String, String>,
 /// Reads `--artifact <publisher>=<path>` arguments into the files of each publisher, in the
 /// order given. Every path must be a file, or a link to one; it is made absolute, but keeps its
 /// file name, which names a Python distribution even when it links into the store.
-pub fn parse_artifacts(
-    arguments: &[String],
-) -> Result<BTreeMap<String, Vec<PathBuf>>, PublicationError> {
-    let mut artifacts: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+type Artifacts = BTreeMap<(String, Option<String>), Vec<PathBuf>>;
+
+fn parse_artifacts(arguments: &[String]) -> Result<Artifacts, PublicationError> {
+    let mut artifacts = Artifacts::new();
     for argument in arguments {
         let (address, path) = argument
             .split_once('=')
@@ -575,6 +584,23 @@ pub fn parse_artifacts(
                     "--artifact {argument:?} must have the form <type>.<name>=<path>, such as npm.lib=./lib.tgz"
                 ))
             })?;
+        let (slot, path) = if address.starts_with("github-comment.") {
+            let (slot, path) = path
+                .split_once('=')
+                .filter(|(slot, path)| !slot.is_empty() && !path.is_empty())
+                .ok_or_else(|| {
+                    PublicationError::new(format!("--artifact {address} requires <file>=<path>"))
+                })?;
+            (Some(slot.to_owned()), path)
+        } else {
+            (None, path)
+        };
+        let key = (address.to_owned(), slot);
+        if key.1.is_some() && artifacts.contains_key(&key) {
+            return Err(PublicationError::new(format!(
+                "--artifact {address} repeats a named file"
+            )));
+        }
         let file = std::path::absolute(path).map_err(|error| {
             PublicationError::new(format!("--artifact {address}: cannot read {path}: {error}"))
         })?;
@@ -584,7 +610,7 @@ pub fn parse_artifacts(
                 "--artifact {address}: {path} is not a file"
             )));
         }
-        artifacts.entry(address.to_owned()).or_default().push(file);
+        artifacts.entry(key).or_default().push(file);
     }
     Ok(artifacts)
 }
@@ -899,7 +925,14 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
         let argument = format!("npm.lib={}", file.display());
         let artifacts = parse_artifacts(&[argument.clone(), argument]).unwrap();
-        assert_eq!(artifacts["npm.lib"].len(), 2);
+        assert_eq!(artifacts[&("npm.lib".into(), None)].len(), 2);
+        let named = format!("github-comment.scan=findings={}", file.display());
+        let parsed = parse_artifacts(std::slice::from_ref(&named)).unwrap();
+        assert_eq!(
+            parsed[&("github-comment.scan".into(), Some("findings".into()))],
+            [file.clone()]
+        );
+        assert!(parse_artifacts(&[named.clone(), named]).is_err());
         for invalid in [
             format!("npm={}", file.display()),
             "npm.lib=".to_owned(),
@@ -918,8 +951,9 @@ mod tests {
         let link = directory.path().join("demo-1.0rc1-py3-none-any.whl");
         std::os::unix::fs::symlink(&target, &link).unwrap();
         let artifacts = parse_artifacts(&[format!("python.demo={}", link.display())]).unwrap();
-        assert_eq!(artifacts["python.demo"], std::slice::from_ref(&link));
-        let staged = stage(&artifacts["python.demo"]).unwrap();
+        let files = &artifacts[&("python.demo".into(), None)];
+        assert_eq!(files, std::slice::from_ref(&link));
+        let staged = stage(files).unwrap();
         let copy = staged.directory.join("demo-1.0rc1-py3-none-any.whl");
         assert_eq!(staged.files, std::slice::from_ref(&copy));
         // The copy holds the bytes, not the link.

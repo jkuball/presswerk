@@ -243,6 +243,7 @@ in
             key = "v{version}";
           }];
         };
+        publishers.github-comment = { };
         publishers.oci-image = { };
         publishers.oci-helm = { };
         publishers.npm = { };
@@ -1415,6 +1416,7 @@ in
         versionFiles.cargo.example = exampleCargo;
       }).publishers;
       expected = {
+        github-comment = { };
         github-release = { };
         oci-image = { };
         oci-helm = { };
@@ -2228,12 +2230,12 @@ in
         release = true;
         pr = {
           impure = true;
-          publishers = { cargo = [ ]; github-release = [ ]; npm = [ ]; oci-helm = [ ]; oci-image = [ "app" ]; python = [ "lib" ]; };
+          publishers = { cargo = [ ]; github-comment = [ ]; github-release = [ ]; npm = [ ]; oci-helm = [ ]; oci-image = [ "app" ]; python = [ "lib" ]; };
           aliases = [ "pr{var.pr}" ];
         };
         snapshot = {
           aliases = [ "snapshot-{var.channel}" ];
-          publishers = { cargo = [ ]; github-release = [ ]; npm = [ ]; oci-helm = [ ]; oci-image = [ "app" ]; python = [ ]; };
+          publishers = { cargo = [ ]; github-comment = [ ]; github-release = [ ]; npm = [ ]; oci-helm = [ ]; oci-image = [ "app" ]; python = [ ]; };
         };
         main = { impure = true; tags = [ ]; };
       };
