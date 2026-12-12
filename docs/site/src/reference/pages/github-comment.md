@@ -17,18 +17,19 @@ After the other publishers of the run, the comment on pull request 123 lists wha
 For a build that pushed a container image, and whose npm package an earlier attempt had already
 published, it reads:
 
+> - **npm.pkg** already published
+>   - package already published `@owner/project@1.3.0-pr123.1796304193.g0123abc…`
+>   - tag already set `@owner/project@pr123`
 > - **oci-image.app** published
 >   - image pushed `linux/amd64`
 >   - image pushed `linux/arm64`
->   - tag pushed `ghcr.io/owner/project:1.3.0-pr123.1796304193.g0123abc`
+>   - tag pushed `ghcr.io/owner/project:1.3.0-pr123.1796304193.g0123abc…`
 >   - alias set `ghcr.io/owner/project:pr123`
-> - **npm.pkg** already published
->   - package already published `@owner/project@1.3.0-pr123.1796304193.g0123abc`
->   - tag already set `@owner/project@pr123`
 
-It says what `presswerk publish` prints, in the same words: each publisher with its status, and
-below it each artifact with what happened to it. A best-effort step that failed reads like
-_alias not moved `ghcr.io/owner/project:latest`_. This list is the default [body](#body). A
+It says what `presswerk publish` prints, in the same words: each publisher with its status, sorted
+by publisher address, and below it each artifact with what happened to it. A best-effort step that
+failed reads like _alias not moved `ghcr.io/owner/project:latest`_; the reasons that `publish`
+appends to a kept or unmoved artifact are left out. This list is the default [body](#body). A
 template of your own can add a heading, a pull command, or the contents of [files](#files) such as
 a scan report.
 
@@ -195,8 +196,8 @@ after, so they may already have written.
 
 `presswerk publish` lists the comment as `comment <marker>`, `published` when it posted or edited
 it and `already published` when it left it as it was, also because a newer one exists. In the
-`publishers` and `report` of a later comment, that step is `created` or `existing`. A deletion
-reports no step.
+`publishers` of a later comment, that step is `created` or `existing`, and its `report` shows
+`comment published` or `comment already published`. A deletion reports no step.
 
 ## Token
 
