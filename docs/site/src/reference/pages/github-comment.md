@@ -45,7 +45,8 @@ before any publisher writes.
 [`marker`](/reference/options/#publishers.github-comment.name.marker), the name of the instance by
 default, identifies the comment. Presswerk writes it into the comment body as a hidden HTML
 comment, together with the version of the run. The profile is not part of it, so a release and an
-impure run with the same marker replace each other's comments. A marker takes no placeholders.
+impure run with the same marker replace each other's comments. A marker takes no placeholders
+and must not contain `{` or `}`.
 
 A run replaces an existing comment with its marker only if its version is at least the version
 recorded in that comment, in SemVer precedence. An older build that finishes after a newer one
