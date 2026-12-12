@@ -36,7 +36,7 @@
             type = types.strMatching "[^{}]+";
             default = name;
             defaultText = lib.literalMD "the instance name";
-            description = "Identifies the comment on the issue or pull request, written into its body as a hidden HTML comment. It must not contain `{` or `}`, so it takes no placeholders. A run replaces only earlier comments with the same marker. Instances may share a marker on one target only if one runs after the other.";
+            description = "Identifies the comment on the issue or pull request: a run replaces only earlier comments with the same marker. The marker is hidden in the comment and must not contain `{` or `}`, so it takes no placeholders. Instances may share a marker on one target only if one runs after the other.";
           };
           mode = mkOption {
             type = types.enum [ "repost" "edit" ];
@@ -46,7 +46,7 @@
           body = mkOption {
             type = types.str;
             default = "{{ report }}";
-            description = "MiniJinja template for the Markdown body of the comment. The context contains `version`, `commit`, `tag`, `notes`, `var`, `files`, `publishers`, and `report`, a Markdown table of the publishers this comment runs after. A body that renders empty deletes the comment.";
+            description = "MiniJinja template for the Markdown body of the comment. The context contains `version`, `commit`, `tag`, `notes`, `var`, `files`, `publishers`, and `report`, a Markdown list of what the publishers this comment runs after wrote, in the words of `presswerk publish`. A body that renders empty deletes the comment.";
           };
           files = mkOption {
             type = types.attrsOf (types.either publisherLib.artifactFile (types.submodule { }));
