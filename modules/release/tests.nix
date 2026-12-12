@@ -1124,6 +1124,44 @@ in
       };
     };
 
+    "test GitHub comments default to reporting non-comment publishers" = {
+      expr = (mkRelease {
+        inherit sourceRoot;
+        version = "1.2.3";
+        publishers.oci-image.app = imagePublisher;
+        publishers.github-comment.other.number = 1;
+        publishers.github-comment.scan = {
+          number = "{var.pr}";
+          files = { input = image; findings = { }; };
+        };
+      }).publishers.github-comment.scan;
+      expected = {
+        after = [ "oci-image.app" ];
+        apiUrl = "https://api.github.com";
+        number = "{var.pr}";
+        mode = "repost";
+        marker = "scan";
+        body = "{{ report }}";
+        token.env = "GITHUB_TOKEN";
+        files = { input = "${image}"; findings = { }; };
+        claims = [{ destination = "https://api.github.com/repos/<tag.remote>/issues/comments/${builtins.hashString "sha256" "scan"}"; key = "{var.pr}"; }];
+      };
+    };
+
+    "test shared comment markers must be ordered transitively on the same target" = {
+      expr = map
+        (after: succeeds (mkRelease {
+          inherit sourceRoot;
+          version = "1.2.3";
+          publishers.github-comment = {
+            pending = { number = 1; marker = "same"; };
+            middle = { number = 2; after = [ "github-comment.pending" ]; };
+            done = { number = 1; marker = "same"; inherit after; };
+          };
+        })) [ [ ] [ "github-comment.middle" ] ];
+      expected = [ false true ];
+    };
+
     "test GitHub Releases without a repository use the tag remote" = {
       expr =
         let

@@ -1299,6 +1299,19 @@ fn impure_repository(default_impure: bool) -> GitRepo {
           token.env = "GITHUB_TOKEN";
         }};
       }} // (if {default_impure} then {{ impure = true; }} else {{ }});
+      presswerk.scan = base // {{
+        impure = true;
+        tag = {{ format = "v{{version}}"; remote = "https://github.com/owner/project.git"; }};
+        publishers.github-comment.scan = {{
+          apiUrl = "https://api.github.com";
+          token.env = "PRESSWERK_MISSING_TEST_TOKEN";
+          number = "{{var.pr}}";
+          marker = "scan";
+          body = "{{{{ files.findings }}}}";
+          mode = "edit";
+          files.findings = {{}};
+        }};
+      }};
       presswerk.main = base // {{
         impure = true;
         tag.format = "snap-{{version}}";
@@ -1418,6 +1431,27 @@ fn publish_impure_checks_everything_before_writing_anything() {
         stderr.contains("--artifact npm.lib: profile \"main\" declares no publisher npm.lib"),
         "{stderr}"
     );
+    // A named override fills just its declared slot and contributes no embedded version.
+    let scan = |slot| {
+        publish(&[
+            "-p",
+            "scan",
+            "--version",
+            "0.1.0-pr.1",
+            "--var",
+            "pr=42",
+            "--artifact",
+            slot,
+        ])
+    };
+    let stderr = scan("github-comment.scan=typo=flake.nix");
+    assert!(stderr.contains("undeclared file \"typo\""), "{stderr}");
+    let stderr = scan("github-comment.scan=findings=flake.nix");
+    assert!(
+        stderr.contains("for publishers.github-comment.scan.token is not set"),
+        "{stderr}"
+    );
+
     // With everything in place, the secrets are checked before any write.
     let stderr = publish(&[
         "-p",

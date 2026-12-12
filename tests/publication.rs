@@ -1,3 +1,5 @@
+#[path = "publication/github_comment.rs"]
+mod github_comment;
 mod support;
 
 use git2::Oid;

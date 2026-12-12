@@ -80,13 +80,19 @@ pub fn publish_impure(
     // No history is needed, so a shallow clone, as CI checks out, works.
     let evaluated = ReleaseDeclarationEvaluator::new()
         .allow_shallow()
-        .with_profile(&request.profile, Purity::Impure { variables })
+        .with_profile(
+            &request.profile,
+            Purity::Impure {
+                variables: variables.clone(),
+            },
+        )
         .evaluate(repository_path, &request.revision)
         .map_err(|error| PublicationError::new(error.to_string()))?;
     let mut declaration = evaluated.declaration;
     // Read the secrets first, so that nothing printed from here on can show one.
     let session = Session {
         impure: true,
+        variables,
         ..Session::for_declaration(&declaration)
     };
     let given_version = with_prepared_version(repository_path, evaluated.commit, given_version)?;
@@ -100,15 +106,25 @@ pub fn publish_impure(
                     request.profile
                 ))
             })?;
+        let named = slot
+            .as_ref()
+            .map(|slot| {
+                registration
+                    .named_files
+                    .and_then(|field| publisher.get_mut(field)?.get_mut(slot))
+                    .ok_or_else(|| {
+                        PublicationError::new(format!(
+                            "--artifact {address}: undeclared file {slot:?}"
+                        ))
+                    })
+            })
+            .transpose()?;
         // Copies in the store, named by their contents: a retry recognizes the same files from
         // any workspace, other bytes never pass as them, and none is executable.
         let staged = stage(files)?;
         let stored = crate::artifacts::add(&staged.directory)
             .map_err(|error| PublicationError::new(format!("--artifact {address}: {error}")))?;
-        if let Some(slot) = slot {
-            let declared = publisher["files"].get_mut(slot).ok_or_else(|| {
-                PublicationError::new(format!("--artifact {address}: undeclared file {slot:?}"))
-            })?;
+        if let Some(declared) = named {
             *declared = crate::publishers::stored_file(Path::new(&stored), &staged.files[0])
                 .map_err(PublicationError::new)?
                 .into();
@@ -135,11 +151,10 @@ pub fn publish_impure(
     )
     .map_err(|error| PublicationError::new(format!("{error:#}")))?;
 
-    let publishers = declaration
+    let refused: Vec<_> = declaration
         .publishers
         .nodes()
-        .map_err(|error| PublicationError::new(error.to_string()))?;
-    let refused: Vec<_> = publishers
+        .map_err(|error| PublicationError::new(error.to_string()))?
         .iter()
         .filter_map(|node| {
             node.publisher
@@ -151,6 +166,14 @@ pub fn publish_impure(
     if !refused.is_empty() {
         return Err(PublicationError::new(refused.join("; ")));
     }
+    declaration
+        .publishers
+        .resolve_targets(repository_path, &declaration.tag)
+        .map_err(|error| PublicationError::new(error.to_string()))?;
+    let publishers = declaration
+        .publishers
+        .nodes()
+        .map_err(|error| PublicationError::new(error.to_string()))?;
     check_claims(&declaration.publishers, &version).map_err(PublicationError::new)?;
     check_secrets(&session)?;
 
@@ -568,11 +591,11 @@ pub fn parse_variables(arguments: &[String]) -> Result<BTreeMap<String, String>,
     Ok(variables)
 }
 
-/// Reads `--artifact <publisher>=<path>` arguments into the files of each publisher, in the
-/// order given. Every path must be a file, or a link to one; it is made absolute, but keeps its
-/// file name, which names a Python distribution even when it links into the store.
 type Artifacts = BTreeMap<(String, Option<String>), Vec<PathBuf>>;
 
+/// Reads `--artifact <publisher>=[<slot>=]<path>` into the files of each publisher, in the
+/// order given. Every path must be a file, or a link to one; it is made absolute, but keeps its
+/// file name, which names a Python distribution even when it links into the store.
 fn parse_artifacts(arguments: &[String]) -> Result<Artifacts, PublicationError> {
     let mut artifacts = Artifacts::new();
     for argument in arguments {
@@ -584,7 +607,11 @@ fn parse_artifacts(arguments: &[String]) -> Result<Artifacts, PublicationError> 
                     "--artifact {argument:?} must have the form <type>.<name>=<path>, such as npm.lib=./lib.tgz"
                 ))
             })?;
-        let (slot, path) = if address.starts_with("github-comment.") {
+        let (slot, path) = if address
+            .split_once('.')
+            .and_then(|(kind, _)| crate::publishers::Registration::find(kind))
+            .is_some_and(|r| r.named_files.is_some())
+        {
             let (slot, path) = path
                 .split_once('=')
                 .filter(|(slot, path)| !slot.is_empty() && !path.is_empty())
@@ -930,7 +957,7 @@ mod tests {
         let parsed = parse_artifacts(std::slice::from_ref(&named)).unwrap();
         assert_eq!(
             parsed[&("github-comment.scan".into(), Some("findings".into()))],
-            [file.clone()]
+            std::slice::from_ref(&file)
         );
         assert!(parse_artifacts(&[named.clone(), named]).is_err());
         for invalid in [

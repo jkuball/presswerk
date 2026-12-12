@@ -33,7 +33,7 @@
             description = "Issue or pull request number, or a variable placeholder for one.";
           };
           marker = mkOption {
-            type = types.nonEmptyStr;
+            type = types.strMatching "[^{}]+";
             default = name;
             defaultText = lib.literalMD "the instance name";
             description = "Hidden identifier of the comment on this issue or pull request.";
@@ -45,6 +45,7 @@
           };
           body = mkOption {
             type = types.str;
+            default = "{{ report }}";
             description = "MiniJinja template for the Markdown comment body.";
           };
           files = mkOption {

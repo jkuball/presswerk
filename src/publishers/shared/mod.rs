@@ -2,6 +2,7 @@
 
 pub mod alias;
 pub mod digest;
+pub mod github;
 pub mod secrets;
 pub mod template;
 

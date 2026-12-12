@@ -10,7 +10,7 @@ use git2::{ErrorCode, ObjectType, Oid, Repository, Signature};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::error::Error;
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -1025,11 +1025,7 @@ pub(crate) fn run_publishers(
         Skipped { failed: String },
     }
 
-    let indexes: HashMap<&str, usize> = publishers
-        .iter()
-        .enumerate()
-        .map(|(index, publisher)| (publisher.name.as_str(), index))
-        .collect();
+    let indexes = node_indexes(publishers);
     let mut executions: Vec<_> = publishers.iter().map(|_| Execution::Pending).collect();
     let mut outcomes: Vec<Option<PublisherOutcome>> = publishers.iter().map(|_| None).collect();
     let mut first_failure = None;
@@ -1105,9 +1101,16 @@ pub(crate) fn run_publishers(
                 let progress = &progress;
                 let publisher = &publishers[index];
                 let state = &states[index];
+                let upstream = publisher
+                    .publisher
+                    .needs_results()
+                    .then(|| upstream_results(release, publishers, &indexes, &outcomes, index));
                 scope.spawn(move || {
                     let result = panic::catch_unwind(AssertUnwindSafe(|| {
-                        complete_publisher(release, publisher, session, state, progress)
+                        let upstream = upstream.transpose()?;
+                        let mut ctx = Context::new(session, &publisher.name);
+                        ctx.upstream = upstream.as_ref();
+                        complete_publisher(release, publisher, ctx, state, progress)
                     }))
                     .unwrap_or_else(|_| {
                         Err(PublicationError::new(format!(
@@ -1209,7 +1212,11 @@ fn publisher_states(
                     let Some(publisher) = publishers.get(index) else {
                         break;
                     };
-                    let ctx = Context::new(session, &publisher.name);
+                    let mut ctx = Context::new(session, &publisher.name);
+                    let empty = Upstream::new();
+                    if publisher.after.is_empty() && publisher.publisher.needs_results() {
+                        ctx.upstream = Some(&empty);
+                    }
                     checked
                         .send((index, publisher.publisher.state(release, &ctx)))
                         .expect("publication pre-check receives every result");
@@ -1229,13 +1236,112 @@ fn publisher_states(
         .collect()
 }
 
+pub(crate) fn node_indexes(nodes: &[PublisherNode]) -> HashMap<&str, usize> {
+    nodes
+        .iter()
+        .enumerate()
+        .map(|(i, node)| (node.name.as_str(), i))
+        .collect()
+}
+
+pub(crate) fn ancestors(
+    nodes: &[PublisherNode],
+    indexes: &HashMap<&str, usize>,
+    index: usize,
+) -> BTreeSet<usize> {
+    let mut found = BTreeSet::new();
+    let mut todo = vec![index];
+    while let Some(i) = todo.pop() {
+        for dep in &nodes[i].after {
+            if let Some(&j) = indexes.get(dep.as_str())
+                && found.insert(j)
+            {
+                todo.push(j);
+            }
+        }
+    }
+    found
+}
+
+pub type Upstream = BTreeMap<String, UpstreamResult>;
+
+#[derive(Debug, Serialize)]
+pub struct UpstreamResult {
+    pub target: String,
+    pub status: &'static str,
+    pub artifacts: Vec<UpstreamArtifact>,
+}
+#[derive(Debug, Serialize)]
+pub struct UpstreamArtifact {
+    pub kind: String,
+    pub name: String,
+    pub step: &'static str,
+}
+
+fn upstream_results(
+    release: &Release,
+    nodes: &[PublisherNode],
+    indexes: &HashMap<&str, usize>,
+    outcomes: &[Option<PublisherOutcome>],
+    index: usize,
+) -> Result<Upstream, PublicationError> {
+    ancestors(nodes, indexes, index)
+        .into_iter()
+        .map(|i| {
+            let node = &nodes[i];
+            let Some(PublisherOutcome::Published { step, artifacts }) = &outcomes[i] else {
+                return Err(PublicationError::new(format!(
+                    "missing upstream outcome for {}",
+                    node.name
+                )));
+            };
+            let target = node
+                .publisher
+                .describe(&release.version, &release.tag)
+                .map_err(PublicationError::new)?
+                .target;
+            Ok((
+                node.name.clone(),
+                UpstreamResult {
+                    target,
+                    status: if *step == PublisherStep::AlreadyPublished {
+                        "complete"
+                    } else {
+                        "published"
+                    },
+                    artifacts: artifacts
+                        .iter()
+                        .map(|a| UpstreamArtifact {
+                            kind: a.kind.label.to_string(),
+                            name: a.name.clone(),
+                            step: match a.step {
+                                AssetStep::Uploaded | AssetStep::TakenOver => "created",
+                                AssetStep::AlreadyUploaded | AssetStep::Kept(_) => "existing",
+                                AssetStep::Warning(_) => "warning",
+                            },
+                        })
+                        .collect(),
+                },
+            ))
+        })
+        .collect()
+}
+
 fn complete_publisher(
     release: &Release,
     publisher: &PublisherNode,
-    session: &Session,
+    ctx: Context<'_>,
     state: &PublisherState,
     progress: &Mutex<&mut Progress<'_>>,
 ) -> Result<(PublisherStep, ArtifactSteps), PublicationError> {
+    // Comment templates and shared markers can both change after preflight.
+    let refreshed;
+    let state = if ctx.upstream.is_some() {
+        refreshed = publisher.publisher.state(release, &ctx)?;
+        &refreshed
+    } else {
+        state
+    };
     let step = match state {
         PublisherState::Published => PublisherStep::AlreadyPublished,
         PublisherState::Missing => PublisherStep::Published,
@@ -1243,7 +1349,7 @@ fn complete_publisher(
         PublisherState::Incomplete | PublisherState::AliasesPending => {
             PublisherStep::ArtifactsCompleted
         }
-        PublisherState::Conflicting(_) => unreachable!("conflicts were checked before the tag"),
+        PublisherState::Conflicting(reason) => return Err(PublicationError::new(reason)),
     };
     let report = |artifact: &ArtifactStep| {
         report_publish_event(progress, PublishEvent::Artifact(artifact));
@@ -1251,9 +1357,7 @@ fn complete_publisher(
     let warn = |warning: Warning| {
         report_publish_event(progress, PublishEvent::Warning(&warning));
     };
-    let ctx = Context::new(session, &publisher.name)
-        .with_progress(&report)
-        .with_warnings(&warn);
+    let ctx = ctx.with_progress(&report).with_warnings(&warn);
     let artifacts = if step == PublisherStep::AlreadyPublished {
         let artifacts = publisher.publisher.complete_steps(release, &ctx)?;
         for artifact in &artifacts {
