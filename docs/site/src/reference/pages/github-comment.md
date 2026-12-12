@@ -132,8 +132,9 @@ context contains:
 - `publishers`: every publisher this comment runs after, directly or through others, keyed by its
   address, such as `publishers["oci-image.app"]`. Each has `target`, where it writes; `status`,
   `published` if this run wrote it or completed it, or `complete` if it was complete already; and
-  `artifacts`, a list of what it wrote, each with `kind`, `name`, and `step`, `created` or
-  `existing`.
+  `artifacts`, a list of what it wrote, each with `kind`, `name`, and `step`: `created`,
+  `existing`, or `warning` for a best-effort step that failed, such as an alias that could not
+  move. A warning carries no reason, and `report` shows it too.
 - `report`: a ready-made Markdown table of those publishers, without a heading, with the columns
   Publisher, Target, Status, and Artifacts.
 
