@@ -261,7 +261,7 @@ except a build of an older commit that finishes last: it leaves the newer report
 image fails, `done` is skipped and the pending note stays.
 
 The same `publish` command as above writes it. In GitHub Actions, `GITHUB_TOKEN` needs the
-`pull-requests: write` permission.
+`pull-requests: write` and `issues: read` permissions.
 
 ### A repository that only publishes its main branch
 
