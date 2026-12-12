@@ -9,6 +9,43 @@ your choice:
 }
 ```
 
+## Repository
+
+[`repository`](/reference/options/#publishers.github-release.name.repository) names the GitHub
+repository in `owner/name` form. Without it, the publisher takes the repository from the URL of
+[`tag.remote`](/reference/options/#tag.remote) when it runs. A declared URL is taken as it is. For
+a remote name, it is the first configured fetch URL, `remote.<name>.url`, before Git rewrites it
+with `insteadOf`, so an SSH alias or a mirror changes only how Git connects, not which repository
+`plan` shows and the publisher writes to. A `pushurl` is not taken into account; if it points to
+another repository, set `repository`. The URL may be `https://github.com/owner/project`, `git@github.com:owner/project`, or
+`ssh://git@github.com/owner/project`, each with or without `.git`.
+
+```nix presswerk-module
+{
+  publishers.github-release.default = { };
+}
+```
+
+Taking the repository from the URL works only when the URL's host matches `apiUrl`: `github.com`
+for `https://api.github.com`, or the same host for GitHub Enterprise. Otherwise the publisher stops before it writes anything and
+asks for `repository`. The error names only the hosts, never the full URL, which may contain
+credentials:
+
+```text
+error: cannot infer the GitHub repository from tag.remote: host gitlab.com does not match apiUrl host api.github.com (expected github.com); set publishers.github-release.default.repository explicitly
+```
+
+`plan` shows the repository either way, declared or taken from the URL:
+
+```console
+publishers
+  github-release.default  owner/project
+    release  v1.2.0
+```
+
+Presswerk does not check that `repository` names the repository of `tag.remote`, so the releases
+can live in a separate repository.
+
 ## Behavior
 
 Presswerk looks up the release for the tag. GitHub finds only published releases by tag, so when

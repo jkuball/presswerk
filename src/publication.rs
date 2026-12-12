@@ -316,13 +316,52 @@ impl GitTagPublisher {
         })
     }
 
+    fn remote_label(&self) -> Cow<'_, str> {
+        redact_url_userinfo(&self.remote)
+    }
+
+    fn transport_command(&self) -> Result<Command, PublicationError> {
+        let policy = Command::new("git")
+            .current_dir(&self.repository)
+            .args([
+                "config",
+                "--name-only",
+                "--get-regexp",
+                r"^protocol\.(file\.)?allow$",
+            ])
+            .output()
+            .map_err(|error| {
+                PublicationError::new(format!("could not read Git transport policy: {error}"))
+            })?;
+        let mut command = Command::new("git");
+        match policy.status.code() {
+            Some(0) => {}
+            // Keep local bare remotes available unless the user configured a policy.
+            Some(1) => {
+                command.args(["-c", "protocol.file.allow=always"]);
+            }
+            _ => return Err(PublicationError::new("could not read Git transport policy")),
+        }
+        command
+            .current_dir(&self.repository)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_PROTOCOL_FROM_USER", "0");
+        Ok(command)
+    }
+
     fn remote_target(&self, tag: &str) -> Result<Option<RemoteTag>, PublicationError> {
         let reference = format!("refs/tags/{tag}");
         let peeled = format!("{reference}^{{}}");
-        let output = Command::new("git")
-            .args(["ls-remote", "--tags", &self.remote, &reference, &peeled])
-            .current_dir(&self.repository)
-            .env("GIT_TERMINAL_PROMPT", "0")
+        let output = self
+            .transport_command()?
+            .args([
+                "ls-remote",
+                "--tags",
+                "--",
+                &self.remote,
+                &reference,
+                &peeled,
+            ])
             .output()
             .map_err(|error| {
                 PublicationError::new(format!("could not run git ls-remote: {error}"))
@@ -330,7 +369,7 @@ impl GitTagPublisher {
         if !output.status.success() {
             return Err(PublicationError::new(format!(
                 "could not inspect Git tag {tag:?} on remote {:?}: {}",
-                self.remote,
+                self.remote_label(),
                 git_failure(&output)
             )));
         }
@@ -338,7 +377,7 @@ impl GitTagPublisher {
         let output = std::str::from_utf8(&output.stdout).map_err(|error| {
             PublicationError::new(format!(
                 "remote {:?} returned non-UTF-8 tag state: {error}",
-                self.remote
+                self.remote_label()
             ))
         })?;
         let mut direct = None;
@@ -347,13 +386,13 @@ impl GitTagPublisher {
             let (oid, name) = line.split_once('\t').ok_or_else(|| {
                 PublicationError::new(format!(
                     "remote {:?} returned malformed tag state for {tag:?}",
-                    self.remote
+                    self.remote_label()
                 ))
             })?;
             let oid = Oid::from_str(oid).map_err(|error| {
                 PublicationError::new(format!(
                     "remote {:?} returned an invalid object ID for {tag:?}: {error}",
-                    self.remote
+                    self.remote_label()
                 ))
             })?;
             if name == reference {
@@ -363,7 +402,7 @@ impl GitTagPublisher {
             } else {
                 return Err(PublicationError::new(format!(
                     "remote {:?} returned unexpected reference {name:?} for {tag:?}",
-                    self.remote
+                    self.remote_label()
                 )));
             }
         }
@@ -373,7 +412,7 @@ impl GitTagPublisher {
             (Some(_), Some(commit)) => Ok(Some(RemoteTag::Annotated(commit))),
             (None, Some(_)) => Err(PublicationError::new(format!(
                 "remote {:?} returned a peeled tag without {reference}",
-                self.remote
+                self.remote_label()
             ))),
         }
     }
@@ -466,11 +505,13 @@ impl TagPublisher for GitTagPublisher {
             Some(RemoteTag::Annotated(actual)) if actual == expected => RemoteState::Matching,
             Some(RemoteTag::Annotated(actual)) => RemoteState::Conflicting(format!(
                 "annotated Git tag {:?} on remote {:?} points to {actual}, expected {expected}",
-                release.tag, self.remote
+                release.tag,
+                self.remote_label()
             )),
             Some(RemoteTag::Lightweight(actual)) => RemoteState::Conflicting(format!(
                 "Git tag {:?} on remote {:?} is lightweight and points to {actual}",
-                release.tag, self.remote
+                release.tag,
+                self.remote_label()
             )),
         })
     }
@@ -484,10 +525,9 @@ impl TagPublisher for GitTagPublisher {
         self.create_local_tag(release)?;
 
         let reference = format!("refs/tags/{0}:refs/tags/{0}", release.tag);
-        let output = Command::new("git")
-            .args(["push", "--porcelain", &self.remote, &reference])
-            .current_dir(&self.repository)
-            .env("GIT_TERMINAL_PROMPT", "0")
+        let output = self
+            .transport_command()?
+            .args(["push", "--porcelain", "--", &self.remote, &reference])
             .output()
             .map_err(|error| PublicationError::new(format!("could not run git push: {error}")))?;
         if output.status.success() {
@@ -506,7 +546,7 @@ impl TagPublisher for GitTagPublisher {
             RemoteState::Missing => Err(PublicationError::new(format!(
                 "could not push Git tag {:?} to remote {:?}: {}",
                 release.tag,
-                self.remote,
+                self.remote_label(),
                 git_failure(&output)
             ))),
         }
@@ -521,6 +561,13 @@ fn read_tagger(repository: &Repository) -> Result<Signature<'static>, Publicatio
              `publish`"
         ))
     })
+}
+
+fn redact_url_userinfo(text: &str) -> Cow<'_, str> {
+    static USERINFO: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"://[^/\s?#]*@").expect("valid URL userinfo pattern")
+    });
+    USERINFO.replace_all(text, "://[redacted]@")
 }
 
 /// Why a git command failed: its exit status, what it printed on stderr, and the refs a porcelain
@@ -540,7 +587,7 @@ fn git_failure(output: &std::process::Output) -> String {
         format!(
             "git exited with {}:\n  {}",
             output.status,
-            details.join("\n  ")
+            redact_url_userinfo(&details.join("\n  "))
         )
     }
 }
@@ -657,10 +704,10 @@ pub fn publish(
     fail_fast: bool,
     progress: &mut Progress<'_>,
 ) -> Result<PublishOutcome, PublicationError> {
-    publish_to_remote(
+    publish_with_remote(
         repository_path.as_ref(),
         revision,
-        "origin",
+        None,
         &GitCliffAnalyzer,
         jobs,
         fail_fast,
@@ -668,10 +715,31 @@ pub fn publish(
     )
 }
 
+/// Publish with an explicit override for the declared tag remote.
 pub fn publish_to_remote(
     repository_path: &Path,
     revision: &str,
     remote: &str,
+    analyzer: &dyn Analyzer,
+    jobs: NonZeroUsize,
+    fail_fast: bool,
+    progress: &mut Progress<'_>,
+) -> Result<PublishOutcome, PublicationError> {
+    publish_with_remote(
+        repository_path,
+        revision,
+        Some(remote),
+        analyzer,
+        jobs,
+        fail_fast,
+        progress,
+    )
+}
+
+fn publish_with_remote(
+    repository_path: &Path,
+    revision: &str,
+    remote: Option<&str>,
     analyzer: &dyn Analyzer,
     jobs: NonZeroUsize,
     fail_fast: bool,
@@ -684,7 +752,11 @@ pub fn publish_to_remote(
     let evaluated = evaluate_release_declaration(repository_path, &pinned.to_string())
         .map_err(|error| PublicationError::new(error.to_string()))?;
     let commit = evaluated.commit;
-    let declaration = evaluated.declaration;
+    let mut declaration = evaluated.declaration;
+    if let Some(remote) = remote {
+        declaration.tag.remote = remote.to_owned();
+    }
+    let remote = declaration.tag.remote.as_str();
     // Read the secrets first, so that nothing printed from here on can show one. Whether all are
     // set only matters for a release commit.
     let session = Session::for_declaration(&declaration);
@@ -713,6 +785,10 @@ pub fn publish_to_remote(
         }
     }
 
+    declaration
+        .publishers
+        .resolve_targets(repository_path, &declaration.tag)
+        .map_err(|error| PublicationError::new(error.to_string()))?;
     let publishers = declaration
         .publishers
         .nodes()
@@ -1748,7 +1824,7 @@ where
         )));
     }
 
-    let previous_declaration = match evaluate_declaration(previous_commit) {
+    let mut previous_declaration = match evaluate_declaration(previous_commit) {
         Ok(declaration) => {
             if trusted_predecessor.is_some() {
                 return Err(PublicationError::new(format!(
@@ -1823,6 +1899,10 @@ where
         tag: previous_tag,
         notes: String::new(),
     };
+    previous_declaration
+        .publishers
+        .resolve_targets(repository_path, &previous_declaration.tag)
+        .map_err(|error| PublicationError::new(error.to_string()))?;
     let publishers = previous_declaration
         .publishers
         .nodes()

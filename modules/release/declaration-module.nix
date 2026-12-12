@@ -632,6 +632,13 @@
           description = "Version badges that `prepare` generates for every release; they do not carry the version.";
         };
 
+        tag.remote = mkOption {
+          type = types.nonEmptyStr;
+          default = "origin";
+          example = "upstream";
+          description = "Git remote name or URL where Presswerk checks release tags and pushes the new tag.";
+        };
+
         tag.format = mkOption {
           type = tagFormat;
           default = "v{version}";

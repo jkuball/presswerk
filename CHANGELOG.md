@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+- ✨ `tag.remote` names the Git remote of the release tags, a remote name or a URL, so the remote no
+  longer has to be called `origin`.
+- ✨ `publishers.github-release.*.repository` is now optional; without it, the publisher takes the
+  repository from the URL of `tag.remote`.
+
 ## [0.27.1] - 2026-12-12
 
 - 🐛 The flake now reads the `Cargo.lock` entry of each `versionFiles.cargo` crate as a version

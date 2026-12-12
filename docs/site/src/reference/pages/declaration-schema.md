@@ -28,7 +28,9 @@ Every field is required unless noted otherwise, and unknown fields are rejected.
 
 - `schemaVersion`: the integer `0`.
 - `version`: the effective release version, such as `"1.4.0"` or `"2.0.0-rc.1"`.
-- `tag.format`: the release tag format, containing `{version}` exactly once.
+- `tag.format`: the release tag format, containing `{version}` exactly once. `tag.remote` is the
+  Git remote of the release tags, a remote name or a URL; it may be missing in older declarations
+  and then means `"origin"`.
 - `changelog.path`: the repository-relative path of the changelog. `changelog.template` is the
   MiniJinja template that renders a version section from the analyzed commit groups; it may be
   missing in older declarations and then means the built-in template. `changelog.heading` is the
@@ -58,7 +60,8 @@ Every field is required unless noted otherwise, and unknown fields are rejected.
   `destination`, the remote, such as `oci://ghcr.io/owner/project`, and a `key`, the object within
   it, as a version template such as the tag `{version}` or `latest`. The CLI renders the keys with the version it releases and refuses two
   publishers that claim the same object. `claims` may be missing in older declarations and then
-  means none. Each GitHub Release publisher has an `apiUrl`, a `repository` in `owner/name` form,
+  means none. Each GitHub Release publisher has an `apiUrl`, a `repository` in `owner/name` form that may be
+  missing and then comes from the URL of `tag.remote`,
   a `token` credential, a MiniJinja `body` template, and `assets`, which maps asset names to
   absolute store paths of files and may be missing in older declarations. `body` may be missing in
   older declarations and then means `{{ notes }}`. `oci-helm` and `oci-image` may be missing in

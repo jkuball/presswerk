@@ -11,6 +11,7 @@ fn classify(repository: &GitRepo, target: &str) -> CommitClassification {
         target,
         &Tag {
             format: "v{version}".into(),
+            remote: "origin".into(),
         },
         |commit| Version::parse(&repository.version_at(commit)),
     )

@@ -43,6 +43,7 @@ fn declaration(version: &str) -> ReleaseDeclaration {
         })],
         tag: Tag {
             format: "v{version}".into(),
+            remote: "origin".into(),
         },
         analyzer: Analyzer::Gitmoji {
             gitmoji: GitmojiAnalyzer {
@@ -68,7 +69,7 @@ fn github_release(repository: &str, assets: BTreeMap<String, String>) -> Publish
         "default",
         GithubReleaseDeclaration {
             api_url: "https://api.github.com".into(),
-            repository: repository.into(),
+            repository: Some(repository.into()),
             token: Credential::env("GITHUB_TOKEN"),
             body: DEFAULT_GITHUB_RELEASE_BODY.into(),
             assets,

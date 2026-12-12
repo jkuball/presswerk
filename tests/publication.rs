@@ -1262,6 +1262,66 @@ fn pushes_an_annotated_tag_without_force_and_reuses_it() {
 }
 
 #[test]
+fn tag_reads_and_pushes_use_gits_automated_transport_policy() {
+    let repository = GitRepo::new();
+    let release = release(repository.commit_version("0.1.0", "🔖 Release v0.1.0"));
+    let helper = "presswerk-test://example.invalid/repo";
+    let publisher = GitTagPublisher::new(repository.path(), helper);
+    let error = publisher.state(&release).unwrap_err().to_string();
+    assert!(
+        error.contains("transport 'presswerk-test' not allowed"),
+        "{error}"
+    );
+
+    let remote = tempfile::tempdir().unwrap();
+    let local = remote.path().to_str().unwrap();
+    repository.git(["init", "--bare", "--quiet", local]);
+    repository.git(["remote", "add", "upstream", local]);
+    repository.git(["config", "remote.upstream.pushurl", helper]);
+    let publisher = GitTagPublisher::new(repository.path(), "upstream");
+    let error = publisher.publish(&release).unwrap_err().to_string();
+    assert!(
+        error.contains("transport 'presswerk-test' not allowed"),
+        "{error}"
+    );
+
+    for setting in ["protocol.allow", "protocol.file.allow"] {
+        repository.git(["config", setting, "never"]);
+        let error = publisher.state(&release).unwrap_err().to_string();
+        assert!(error.contains("transport 'file' not allowed"), "{error}");
+        repository.git(["config", "--unset", setting]);
+    }
+}
+
+#[test]
+fn tag_errors_hide_url_userinfo_in_the_remote_label_and_git_diagnostics() {
+    let repository = GitRepo::new();
+    let release = release(repository.commit_version("0.1.0", "🔖 Release v0.1.0"));
+    let url = "https://test-user:test-password@repo.example/org/repo";
+    repository.git(["remote", "add", "upstream", url]);
+    // Fail locally with Git echoing the expanded URL as part of the missing path.
+    repository.git([
+        "config",
+        "url.file:///missing/https://.insteadOf",
+        "https://",
+    ]);
+    for remote in [url, "upstream"] {
+        let error = GitTagPublisher::new(repository.path(), remote)
+            .state(&release)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            !error.contains("test-user") && !error.contains("test-password"),
+            "{error}"
+        );
+        assert!(
+            error.contains("/missing/https://[redacted]@repo.example/org/repo"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn a_rejected_tag_push_reports_the_remotes_reason() {
     use std::os::unix::fs::PermissionsExt as _;
     let repository = GitRepo::new();

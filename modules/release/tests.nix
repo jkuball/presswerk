@@ -220,7 +220,7 @@ in
             cargoLock = "presswerk";
           }
         ];
-        tag.format = "v{version}";
+        tag = { format = "v{version}"; remote = "origin"; };
         analyzer = {
           convention = "gitmoji";
           gitmoji.catalog = vendoredCatalog;
@@ -1121,6 +1121,36 @@ in
         alias = "publishers.oci-helm.chart and publishers.oci-image.image both claim the same object in oci://ghcr.io/owner/project: {version} and 1.2.3";
         github = "publishers.github-release.a and publishers.github-release.b both claim v{version} in https://api.github.com/repos/owner/project";
       };
+    };
+
+    "test GitHub Releases without a repository use the tag remote" = {
+      expr =
+        let
+          release = mkRelease {
+            inherit sourceRoot;
+            version = "1.2.3";
+            tag.remote = "upstream";
+            publishers.github-release.default = { };
+          };
+        in
+        {
+          inherit (release.tag) remote;
+          hasRepository = release.publishers.github-release.default ? repository;
+          inherit (release.publishers.github-release.default) claims;
+        };
+      expected = {
+        remote = "upstream";
+        hasRepository = false;
+        claims = [{ destination = "https://api.github.com/repos/<tag.remote>"; key = "v{version}"; }];
+      };
+    };
+
+    "test two GitHub Releases inferred from the same tag remote conflict" = {
+      expr = failedAssertion {
+        publishers.github-release.a = { };
+        publishers.github-release.b = { };
+      };
+      expected = "publishers.github-release.a and publishers.github-release.b both claim v{version} in https://api.github.com/repos/<tag.remote>";
     };
 
     "test GitHub Releases of other repositories or API URLs claim nothing in common" = {

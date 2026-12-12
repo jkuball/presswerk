@@ -351,12 +351,23 @@ pub enum ColorScheme {
 #[serde(deny_unknown_fields)]
 pub struct Tag {
     pub format: String,
+    #[serde(default = "default_tag_remote")]
+    pub remote: String,
+}
+
+fn default_tag_remote() -> String {
+    "origin".into()
 }
 
 const VERSION_PLACEHOLDER: &str = "{version}";
 
 impl Tag {
     fn validate(&self) -> Result<(), DeclarationError> {
+        if self.remote.is_empty() {
+            return Err(DeclarationError::Invalid(
+                "tag.remote must not be empty".into(),
+            ));
+        }
         self.expression()
             .map(|_| ())
             .map_err(|error| DeclarationError::Invalid(error.to_string()))
@@ -866,6 +877,7 @@ mod tests {
     fn parses_schema_zero_with_the_declared_gitmoji_catalog() {
         let declaration = ReleaseDeclaration::from_json(&declaration(|_| {})).unwrap();
         assert_eq!(declaration.schema_version, 0);
+        assert_eq!(declaration.tag.remote, "origin");
         assert_eq!(declaration.version, Version::new(1, 2, 3));
         assert!(declaration.stable);
         assert_eq!(
@@ -1580,6 +1592,7 @@ mod tests {
             "{release}-{version}-{source}",
         ] {
             let tag = Tag {
+                remote: default_tag_remote(),
                 format: format.into(),
             };
             let rendered = tag.render(&version).unwrap();
@@ -1587,6 +1600,7 @@ mod tests {
         }
 
         let tag = Tag {
+            remote: default_tag_remote(),
             format: "release/{version}/source".into(),
         };
         assert_eq!(tag.render(&version).unwrap(), "release/1.2.3/source");

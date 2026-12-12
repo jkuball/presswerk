@@ -90,7 +90,7 @@ in
         })
         releaseConfig.versionFiles.badge;
 
-      tag.format = releaseConfig.tag.format;
+      inherit (releaseConfig) tag;
       analyzer =
         if releaseConfig.analyzer.conventional.enable then {
           convention = "conventional";

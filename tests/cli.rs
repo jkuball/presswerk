@@ -130,6 +130,99 @@ fn release_repository_with(flake: &str) -> GitRepo {
 }
 
 #[test]
+fn plan_infers_the_repository_from_the_first_fetch_url_before_transport_rewrites() {
+    let flake = RELEASE_FLAKE.replace(r#"repository = "owner/project";"#, "");
+    let repository = release_repository_with(&flake);
+    repository.git([
+        "remote",
+        "add",
+        "origin",
+        "git@github.com:Owner/Project.git",
+    ]);
+    repository.git([
+        "config",
+        "--add",
+        "remote.origin.url",
+        "git@github.com:other/mirror.git",
+    ]);
+    repository.git([
+        "config",
+        "remote.origin.pushurl",
+        "git@github.com:fork/Project.git",
+    ]);
+    repository.git([
+        "config",
+        "url.ssh://git@mirror.example/.insteadOf",
+        "git@github.com:",
+    ]);
+    let plan = presswerk_in(repository.path(), &["plan"]);
+    assert!(
+        plan.status.success(),
+        "{}",
+        String::from_utf8_lossy(&plan.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&plan.stdout).contains("  github-release.default  Owner/Project\n")
+    );
+}
+
+#[test]
+fn an_inferred_github_target_must_match_the_api_host_before_prepare_writes() {
+    let flake = RELEASE_FLAKE.replace(r#"repository = "owner/project";"#, "");
+    let repository = release_repository_with(&flake);
+    repository.git([
+        "remote",
+        "add",
+        "origin",
+        "git@gitlab.com:Owner/Project.git",
+    ]);
+    let head = repository.head();
+    let error = failure(&presswerk_in(repository.path(), &["prepare"]));
+    assert!(error.contains("cannot infer the GitHub repository from tag.remote: host gitlab.com does not match apiUrl host api.github.com (expected github.com); set publishers.github-release.default.repository explicitly"), "{error}");
+    assert_eq!(repository.head(), head);
+    assert_eq!(repository.git(["status", "--short"]), "");
+}
+
+#[test]
+fn resolved_github_claims_cannot_collide_with_an_explicit_repository() {
+    let flake = RELEASE_FLAKE.replace(
+        r#"repository = "owner/project";"#,
+        r#"claims = [{ destination = "https://api.github.com/repos/<tag.remote>"; key = "v{version}"; }];"#,
+    ).replace(r#"publishers."github-release".default ="#, r#"publishers."github-release".explicit = {
+        apiUrl = "https://API.GITHUB.COM:443";
+        repository = "OWNER/PROJECT";
+        token.env = "GITHUB_TOKEN";
+      };
+      publishers."github-release".default ="#);
+    let flake = flake.replace(
+        "tag.format =",
+        r#"tag.remote = "https://github.com/owner/project.git"; tag.format ="#,
+    );
+    let repository = release_repository_with(&flake);
+    // The literal URL identifies the repository even when the transport is rewritten locally.
+    repository.git([
+        "config",
+        "url.file:///unused/.insteadOf",
+        "https://github.com/",
+    ]);
+    let error = failure(&presswerk_in(repository.path(), &["prepare"]));
+    assert!(
+        error.contains("both claim v0.1.0 in https://api.github.com/repos/owner/project"),
+        "{error}"
+    );
+    assert_eq!(repository.git(["status", "--short"]), "");
+    write_cargo_version(&repository, "0.1.0");
+    repository.write("CHANGELOG.md", "## [0.1.0] - 2026-12-09\n");
+    repository.commit("🔖 Release v0.1.0");
+    let error = failure(&presswerk_in(repository.path(), &["publish"]));
+    assert!(
+        error.contains("both claim v0.1.0 in https://api.github.com/repos/owner/project"),
+        "{error}"
+    );
+    assert_eq!(repository.git(["tag", "--list"]), "");
+}
+
+#[test]
 fn no_arguments_prints_help() {
     let output = presswerk(&[]);
 
@@ -1117,6 +1210,28 @@ fn plan_and_prepare_report_a_missing_changelog_section_in_the_pending_commit() {
         expected
     );
     assert_eq!(repository.head(), head);
+}
+
+#[test]
+fn plan_prepare_and_publish_use_the_declared_tag_remote() {
+    let flake =
+        tag_only_flake().replace("tag.format =", r#"tag.remote = "canonical"; tag.format ="#);
+    let (repository, pending, _remote) = pending_repository_with(&flake);
+    repository.git(["remote", "rename", "origin", "canonical"]);
+
+    for command in ["plan", "prepare", "publish"] {
+        let output = presswerk_in(repository.path(), &[command]);
+        assert!(
+            output.status.success(),
+            "{command}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert!(
+        repository
+            .git(["ls-remote", "--tags", "canonical"])
+            .contains(&format!("{pending}\trefs/tags/v0.1.0^{{}}"))
+    );
 }
 
 #[test]
