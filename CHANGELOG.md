@@ -1,10 +1,17 @@
 # Changelog
 
-## [Unreleased]
+## [0.29.0] - 2026-12-12
 
 - ✨ A `github-comment` publisher writes one comment on a GitHub issue or pull request, such as a
   list of what a pull-request build published in the words of `presswerk publish`, and replaces it
   on later runs.
+
+<details>
+<summary>Commits (1)</summary>
+
+- ✨ Add a GitHub comment publisher
+
+</details>
 
 ## [0.28.0] - 2026-12-12
 
