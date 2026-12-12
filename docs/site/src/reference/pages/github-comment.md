@@ -78,8 +78,9 @@ In both modes, any further comment with the marker, such as one left by two runs
 deleted.
 
 A rendered body that is empty or holds only whitespace deletes the comments with the marker and
-posts nothing. A body longer than 65,536 characters, the marker included, fails the run before it
-writes; Presswerk never shortens it.
+posts nothing. A body longer than 65,536 characters, the marker included, fails without writing
+the comment; Presswerk never shortens it. The body is rendered only after the publishers it runs
+after, so they may already have written.
 
 This publisher differs from the others on a retry. A comment is a message, not an artifact:
 
@@ -93,6 +94,20 @@ This publisher differs from the others on a retry. A comment is a message, not a
 A GitHub comment runs after every publisher that is not a GitHub comment by default, so its body
 can report all of them. Defining its `after` option replaces that default entirely. If a
 publisher it depends on fails, the comment is skipped.
+
+A [GitHub Release](/reference/publishers/github-release/#ordering) runs after every other publisher
+by default too, so a declaration with both forms a cycle, and module evaluation fails. Set `after`
+on one of them explicitly, such as on the comment, to report the release as well:
+
+```nix presswerk-module
+{
+  publishers.github-release.default = { };
+  publishers.github-comment.release = {
+    number = 42;
+    after = [ "github-release.default" "oci-image.app" ];
+  };
+}
+```
 
 Two instances may share a marker on the same issue or pull request only if one runs after the
 other, directly or through other publishers. Otherwise they could write the same comment at the
