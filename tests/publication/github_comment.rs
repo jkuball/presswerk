@@ -87,9 +87,43 @@ fn replaces_only_own_comments_in_order_and_keeps_a_newer_version() {
         let mut ctx = Context::new(&session, "github-comment.preview");
         let upstream = Upstream::new();
         ctx.upstream = Some(&upstream);
-        publisher.publish(&release("abcdef".into()), &ctx).unwrap();
+        let steps = publisher.publish(&release("abcdef".into()), &ctx).unwrap();
+        let expected = if before == &new || before == &future {
+            Some(AssetStep::AlreadyUploaded)
+        } else if body.trim().is_empty() {
+            None
+        } else {
+            Some(AssetStep::Uploaded)
+        };
+        assert_eq!(
+            steps
+                .first()
+                .map(|s| (&*s.kind.label, s.name.as_str(), &s.step)),
+            expected.as_ref().map(|s| ("comment", "preview", s))
+        );
         server.join().unwrap();
     }
+}
+
+#[test]
+fn enterprise_preflight_resolves_the_viewer_without_listing_comments() {
+    let mut requests = preflight();
+    requests[0].path = "/api/v3/repos/owner/project/issues/42";
+    requests[1].path = "/api/graphql";
+    let (url, server) = mock_github_api(requests);
+    let publisher =
+        GithubComment::from_declaration(&config(&format!("{url}/api/v3/"), "edit", "{{ report }}"))
+            .unwrap();
+    assert_eq!(
+        publisher
+            .state(
+                &release("abc".into()),
+                &Context::new(&session(), "github-comment.preview")
+            )
+            .unwrap(),
+        PublisherState::Missing
+    );
+    server.join().unwrap();
 }
 
 #[test]
@@ -133,7 +167,7 @@ fn refuses_locked_target_unresolved_viewer_and_missing_slot_before_writing_the_t
         (
             vec![],
             json!({"scan":{}}),
-            "--artifact github-comment.preview=scan=<path>",
+            "declare a file in a flake output, or use --artifact github-comment.preview=scan=<path> with --impure",
         ),
     ] {
         let (url, server) = mock_github_api(requests);
@@ -172,7 +206,7 @@ fn refuses_locked_target_unresolved_viewer_and_missing_slot_before_writing_the_t
 fn renders_files_release_and_transitive_results_after_they_finish() {
     let mut requests = preflight();
     let deferred = request("GET", LIST, "[]");
-    requests.extend([deferred.clone(), deferred.clone(), deferred]);
+    requests.extend([deferred.clone(), deferred]);
     let expected = "0.1.0 abcdef v0.1.0 Frozen notes. findings created\n| Publisher | Target | Status | Artifacts |\n| --- | --- | --- | --- |\n| first |  | published | asset package (created) |\n| second |  | complete |  |";
     requests.push(ExpectedRequest {
         body_contains: Some(leak(expected.replace('\n', "\\n"))),
@@ -246,7 +280,9 @@ fn impure_body_has_variables_but_no_tag_or_notes_and_counts_unicode_scalars() {
     let marker_len = format!("\n\n{MARKER}0.1.0 -->").chars().count();
     for extra in [0, 1] {
         let mut requests = preflight();
-        requests.push(request("GET", LIST, "[]"));
+        if extra == 0 {
+            requests.push(request("GET", LIST, "[]"));
+        }
         let (url, server) = mock_github_api(requests);
         let text = "🍞".repeat(65_536 - marker_len + extra);
         let publisher = GithubComment::from_declaration(&config(

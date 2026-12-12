@@ -1,7 +1,10 @@
 //! A versioned, author-owned comment on a GitHub issue or pull request.
 
 use crate::declaration::{DeclarationError, Tag};
-use crate::publication::{ArtifactSteps, PublicationError, PublisherState, Release, Upstream};
+use crate::publication::{
+    ArtifactKind, ArtifactStep, ArtifactSteps, AssetStep, PublicationError, PublisherState,
+    Release, Upstream,
+};
 use crate::publishers::shared::{self, github::GithubClient, secrets::Credential};
 use crate::publishers::{Completeness, Context, Description, Publisher, PublisherType};
 use minijinja::{Environment, UndefinedBehavior, context};
@@ -145,7 +148,7 @@ impl GithubComment {
             .map(|(name, file)| {
                 let File::Path(path) = file else {
                     return Err(PublicationError::new(format!(
-                        "supply missing file {name} with --artifact {}={name}=<path>",
+                        "missing file {name}: declare a file in a flake output, or use --artifact {}={name}=<path> with --impure",
                         ctx.address
                     )));
                 };
@@ -269,6 +272,14 @@ impl GithubComment {
         Ok(matches)
     }
 
+    fn step(&self, step: AssetStep) -> ArtifactStep {
+        ArtifactStep {
+            kind: ArtifactKind::new("comment", "published"),
+            name: self.marker.clone(),
+            step,
+        }
+    }
+
     fn current(
         body: Option<&str>,
         matches: &[(Comment, Option<Version>)],
@@ -317,11 +328,11 @@ impl Publisher for GithubComment {
     }
     fn state(&self, release: &Release, ctx: &Context) -> Result<PublisherState, PublicationError> {
         let ready = self.ready(ctx)?;
-        let matches = self.matches(ready)?;
         let Some(upstream) = ctx.upstream else {
             return Ok(PublisherState::Missing);
         };
         let body = self.body(release, ctx, ready, upstream)?;
+        let matches = self.matches(ready)?;
         Ok(
             if Self::current(body.as_deref(), &matches, &release.version) {
                 PublisherState::Published
@@ -337,32 +348,65 @@ impl Publisher for GithubComment {
             .ok_or_else(|| PublicationError::new("missing upstream results for GitHub comment"))?;
         let body = self.body(release, ctx, ready, upstream)?;
         let matches = self.matches(ready)?;
-        if Self::current(body.as_deref(), &matches, &release.version) {
-            return Ok(Vec::new());
-        }
         let comment_url = |id: u64| {
             ready
                 .client
                 .endpoint(self.repo()?, &["issues", "comments", &id.to_string()])
         };
-        let mut old = matches.iter();
-        if let Some(body) = body {
-            if self.mode == Mode::Edit
-                && let Some((keep, _)) = old.next()
-            {
-                if keep.body != body {
-                    write(&ready.client, "PATCH", &comment_url(keep.id)?, Some(body))?;
+        let action = if Self::current(body.as_deref(), &matches, &release.version) {
+            (!matches.is_empty()).then_some(AssetStep::AlreadyUploaded)
+        } else {
+            let mut old = matches.iter();
+            let action = if let Some(body) = body {
+                if self.mode == Mode::Edit
+                    && let Some((keep, _)) = old.next()
+                {
+                    if keep.body == body {
+                        Some(AssetStep::AlreadyUploaded)
+                    } else {
+                        write(&ready.client, "PATCH", &comment_url(keep.id)?, Some(body))?;
+                        Some(AssetStep::Uploaded)
+                    }
+                } else {
+                    let mut url = ready.issue.clone();
+                    url.path_segments_mut().unwrap().push("comments");
+                    write(&ready.client, "POST", &url, Some(body))?;
+                    Some(AssetStep::Uploaded)
                 }
             } else {
-                let mut url = ready.issue.clone();
-                url.path_segments_mut().unwrap().push("comments");
-                write(&ready.client, "POST", &url, Some(body))?;
+                None
+            };
+            for (comment, _) in old {
+                write(&ready.client, "DELETE", &comment_url(comment.id)?, None)?;
             }
-        }
-        for (comment, _) in old {
-            write(&ready.client, "DELETE", &comment_url(comment.id)?, None)?;
-        }
-        Ok(Vec::new())
+            action
+        };
+        Ok(action
+            .into_iter()
+            .map(|action| {
+                let step = self.step(action);
+                ctx.progress(&step);
+                step
+            })
+            .collect())
+    }
+
+    fn complete_steps(
+        &self,
+        release: &Release,
+        ctx: &Context,
+    ) -> Result<ArtifactSteps, PublicationError> {
+        let ready = self.ready(ctx)?;
+        let upstream = ctx
+            .upstream
+            .ok_or_else(|| PublicationError::new("missing upstream results for GitHub comment"))?;
+        // An empty body is complete both after deletion and when it kept a newer comment.
+        let exists =
+            self.body(release, ctx, ready, upstream)?.is_some() || !self.matches(ready)?.is_empty();
+        Ok(exists
+            .then(|| self.step(AssetStep::AlreadyUploaded))
+            .into_iter()
+            .collect())
     }
 }
 
