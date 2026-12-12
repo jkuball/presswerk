@@ -60,6 +60,11 @@ cannot be resolved, the run fails before it writes anything.
 
 ## Behavior
 
+Presswerk first reads the own comments with the marker. If any of them records a newer version
+than the run, the run writes nothing at all: it replaces no comment, deletes no duplicate, and
+deletes nothing for an empty body. Everything below happens only when the run's version is equal
+to or newer than every recorded one.
+
 [`mode`](/reference/options/#publishers.github-comment.name.mode) decides how a comment replaces
 the one before it:
 
