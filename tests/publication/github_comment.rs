@@ -207,7 +207,7 @@ fn renders_files_release_and_transitive_results_after_they_finish() {
     let mut requests = preflight();
     let deferred = request("GET", LIST, "[]");
     requests.extend([deferred.clone(), deferred]);
-    let expected = "0.1.0 abcdef v0.1.0 Frozen notes. findings created\n| Publisher | Target | Status | Artifacts |\n| --- | --- | --- | --- |\n| first |  | published | asset package (created) |\n| second |  | complete |  |";
+    let expected = "0.1.0 abcdef v0.1.0 Frozen notes. findings created complete\n- **first** published\n  - asset uploaded `` package` ``\n- **second** already published";
     requests.push(ExpectedRequest {
         body_contains: Some(leak(expected.replace('\n', "\\n"))),
         ..request("POST", COMMENTS, "{}")
@@ -221,7 +221,7 @@ fn renders_files_release_and_transitive_results_after_they_finish() {
     let mut config = config(
         &url,
         "repost",
-        "{{ version }} {{ commit }} {{ tag }} {{ notes|trim }} {{ files.scan }} {{ publishers.first.artifacts[0].step }}\n{{ report }}",
+        "{{ version }} {{ commit }} {{ tag }} {{ notes|trim }} {{ files.scan }} {{ publishers.first.artifacts[0].step }} {{ publishers.second.status }}\n{{ report }}",
     );
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("scan.md");
@@ -238,7 +238,7 @@ fn renders_files_release_and_transitive_results_after_they_finish() {
         PublisherNode::new(
             "first",
             Box::new(CompletionPublisher {
-                name: "package",
+                name: "package`",
                 published: Default::default(),
                 wait_for: None,
                 completed: Default::default(),

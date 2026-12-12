@@ -228,6 +228,19 @@ pub struct ArtifactStep {
     pub step: AssetStep,
 }
 
+impl ArtifactStep {
+    #[must_use]
+    pub fn status_text(&self) -> String {
+        match &self.step {
+            AssetStep::Uploaded => self.kind.verb.to_string(),
+            AssetStep::AlreadyUploaded => format!("already {}", self.kind.verb),
+            AssetStep::TakenOver => "taken over".to_owned(),
+            AssetStep::Kept(_) => "kept".to_owned(),
+            AssetStep::Warning(_) => "not moved".to_owned(),
+        }
+    }
+}
+
 /// Each artifact of a publisher, with what happened to it.
 pub type ArtifactSteps = Vec<ArtifactStep>;
 
@@ -695,6 +708,18 @@ pub enum PublisherStep {
     /// The release was published before, and missing artifacts were added.
     ArtifactsCompleted,
     AlreadyPublished,
+}
+
+impl PublisherStep {
+    #[must_use]
+    pub fn status_text(self, labels: Labels) -> String {
+        match self {
+            Self::Published => "published".to_owned(),
+            Self::DraftCompleted => "draft completed".to_owned(),
+            Self::ArtifactsCompleted => format!("{} completed", labels.artifacts),
+            Self::AlreadyPublished => "already published".to_owned(),
+        }
+    }
 }
 
 pub fn publish(
@@ -1270,12 +1295,16 @@ pub struct UpstreamResult {
     pub target: String,
     pub status: &'static str,
     pub artifacts: Vec<UpstreamArtifact>,
+    #[serde(skip)]
+    pub(crate) status_text: String,
 }
 #[derive(Debug, Serialize)]
 pub struct UpstreamArtifact {
     pub kind: String,
     pub name: String,
     pub step: &'static str,
+    #[serde(skip)]
+    pub(crate) status_text: String,
 }
 
 fn upstream_results(
@@ -1304,6 +1333,7 @@ fn upstream_results(
                 node.name.clone(),
                 UpstreamResult {
                     target,
+                    status_text: step.status_text(node.publisher.labels()),
                     status: if *step == PublisherStep::AlreadyPublished {
                         "complete"
                     } else {
@@ -1314,6 +1344,7 @@ fn upstream_results(
                         .map(|a| UpstreamArtifact {
                             kind: a.kind.label.to_string(),
                             name: a.name.clone(),
+                            status_text: a.status_text(),
                             step: match a.step {
                                 AssetStep::Uploaded | AssetStep::TakenOver => "created",
                                 AssetStep::AlreadyUploaded | AssetStep::Kept(_) => "existing",

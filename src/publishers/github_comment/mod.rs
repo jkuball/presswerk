@@ -441,28 +441,47 @@ fn write(
 }
 
 fn report(publishers: &Upstream) -> String {
-    let cell = |text: &str| {
-        text.replace('\\', "\\\\")
-            .replace('|', "\\|")
-            .replace(['\n', '\r'], " ")
-    };
-    let mut table =
-        String::from("| Publisher | Target | Status | Artifacts |\n| --- | --- | --- | --- |");
+    let mut list = String::new();
     for (name, result) in publishers {
-        let artifacts = result
-            .artifacts
-            .iter()
-            .map(|a| format!("{} {} ({})", cell(&a.kind), cell(&a.name), a.step))
-            .collect::<Vec<_>>()
-            .join(", ");
-        write!(
-            table,
-            "\n| {} | {} | {} | {artifacts} |",
-            cell(name),
-            cell(&result.target),
-            result.status
-        )
-        .unwrap();
+        if !list.is_empty() {
+            list.push('\n');
+        }
+        list.push_str("- **");
+        for ch in name.chars() {
+            match ch {
+                '\n' | '\r' => list.push(' '),
+                '\\' | '*' | '_' | '~' | '`' | '[' | ']' | '<' | '&' => {
+                    list.push('\\');
+                    list.push(ch);
+                }
+                _ => list.push(ch),
+            }
+        }
+        write!(list, "** {}", result.status_text).unwrap();
+        for artifact in &result.artifacts {
+            write!(
+                list,
+                "\n  - {} {} {}",
+                artifact.kind,
+                artifact.status_text,
+                code_span(&artifact.name)
+            )
+            .unwrap();
+        }
     }
-    table
+    list
+}
+
+fn code_span(name: &str) -> String {
+    let name = name.replace(['\n', '\r'], " ");
+    let longest = name.split(|ch| ch != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest + 1);
+    // CommonMark removes one padding space from each end, unless the span is all spaces.
+    if longest > 0
+        || (name.starts_with(' ') && name.ends_with(' ') && !name.trim_matches(' ').is_empty())
+    {
+        format!("{fence} {name} {fence}")
+    } else {
+        format!("{fence}{name}{fence}")
+    }
 }

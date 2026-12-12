@@ -9,7 +9,7 @@ use presswerk::preparation::{
     prepare_release, render_plan,
 };
 use presswerk::publication::{
-    AssetStep, PublishEvent, PublishOutcome, PublishReport, PublisherStep, TagStep, publish,
+    AssetStep, PublishEvent, PublishOutcome, PublishReport, TagStep, publish,
 };
 use presswerk::publishers::shared::secrets::redact;
 use presswerk::release_commit::TrustedPredecessor;
@@ -328,15 +328,11 @@ fn print_publish_event(event: PublishEvent<'_>) {
             };
             ("tag".to_owned(), status.to_owned(), tag.to_owned())
         }
-        PublishEvent::Publisher { name, labels, step } => {
-            let status = match step {
-                PublisherStep::Published => "published".to_owned(),
-                PublisherStep::DraftCompleted => "draft completed".to_owned(),
-                PublisherStep::ArtifactsCompleted => format!("{} completed", labels.artifacts),
-                PublisherStep::AlreadyPublished => "already published".to_owned(),
-            };
-            (labels.publisher.to_owned(), status, name.to_owned())
-        }
+        PublishEvent::Publisher { name, labels, step } => (
+            labels.publisher.to_owned(),
+            step.status_text(labels),
+            name.to_owned(),
+        ),
         PublishEvent::PublisherFailed { name, reason } => (
             "publisher".to_owned(),
             "failed".to_owned(),
@@ -351,20 +347,17 @@ fn print_publish_event(event: PublishEvent<'_>) {
             ),
         ),
         PublishEvent::Artifact(artifact) => {
-            let kind = artifact.kind.label.to_string();
-            let verb = &artifact.kind.verb;
             let name = &artifact.name;
-            match &artifact.step {
-                AssetStep::Uploaded => (kind, verb.to_string(), name.clone()),
-                AssetStep::AlreadyUploaded => (kind, format!("already {verb}"), name.clone()),
-                AssetStep::TakenOver => (kind, "taken over".to_owned(), name.clone()),
-                AssetStep::Kept(reason) => (kind, "kept".to_owned(), format!("{name} ({reason})")),
-                AssetStep::Warning(reason) => (
-                    kind,
-                    "not moved".to_owned(),
-                    format!("{name} ({reason}; rerun to repair)"),
-                ),
-            }
+            let target = match &artifact.step {
+                AssetStep::Kept(reason) => format!("{name} ({reason})"),
+                AssetStep::Warning(reason) => format!("{name} ({reason}; rerun to repair)"),
+                _ => name.clone(),
+            };
+            (
+                artifact.kind.label.to_string(),
+                artifact.status_text(),
+                target,
+            )
         }
     };
     outln!("  {kind:<9}  {status:<17}  {target}");
