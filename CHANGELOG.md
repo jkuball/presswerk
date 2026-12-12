@@ -1,11 +1,33 @@
 # Changelog
 
-## [Unreleased]
+## [0.28.0] - 2026-12-12
 
 - ✨ `tag.remote` names the Git remote of the release tags, a remote name or a URL, so the remote no
   longer has to be called `origin`.
 - ✨ `publishers.github-release.*.repository` is now optional; without it, the publisher takes the
   repository from the URL of `tag.remote`.
+
+<details>
+<summary>Commits (16)</summary>
+
+- ✨ Infer GitHub release repositories and check their resolved claims
+- ✨ Read and push release tags on the declared Git remote
+- ✨ Declare the tag remote and allow inferred GitHub repositories
+- 🐛 Use the effective GitHub API endpoint for release claims
+- 🐛 Infer GitHub repository identity from the configured fetch URL
+- 🔒️ Redact URL credentials from Git tag diagnostics
+- 🔒️ Apply automated Git transport policy to tag reads and pushes
+- 📝 Keep tag remote changes under Unreleased after v0.27.1
+- 📝 (docs): Say that protocol.allow can refuse local tag remotes too
+- 📝 (docs): Name the pushurl limit, the transport policy, and credential redaction for tag.remote
+- 📝 (docs): Separate repository identity from transport and state the trust boundary of tag.remote
+- 📝 (docs): Show the error when the tag remote's host does not match apiUrl
+- 📝 (docs): Show the repository that plan prints for a GitHub Release
+- 📝 (docs): List the remote URL forms the GitHub Release publisher understands
+- 📝 Add changelog lines for tag.remote and the optional GitHub Release repository
+- 📝 (docs): Document tag.remote and the GitHub Release repository from the tag remote
+
+</details>
 
 ## [0.27.1] - 2026-12-12
 
