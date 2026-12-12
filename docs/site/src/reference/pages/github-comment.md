@@ -202,8 +202,12 @@ it and `already published` when it left it as it was, also because a newer one e
 ## Token
 
 `token.env` names the environment variable that holds the GitHub API token, `GITHUB_TOKEN` by
-default. The token never enters the declaration or the Nix store. In GitHub Actions, the token
-needs the `issues: write` permission for issues and `pull-requests: write` for pull requests.
+default. The token never enters the declaration or the Nix store. Before it writes, the publisher
+reads the issue or pull request through GitHub's issues API, which a token with pull request
+permissions alone cannot read. On an issue, the token needs `issues: write`; on a pull request,
+`pull-requests: write` and `issues: read`. The names are those of the `permissions` of a GitHub
+Actions workflow; a GitHub App needs the repository permissions Issues and Pull requests at the
+same levels, and so does an installation token narrowed to fewer permissions.
 
 ## Impure publication
 
