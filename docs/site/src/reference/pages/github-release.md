@@ -67,9 +67,11 @@ reads every release back and fails unless it is published.
 
 ## Ordering
 
-A GitHub Release runs after every non-GitHub publisher by default, so it does not announce a release
-whose images or charts are still missing. Defining its `after` option replaces that default
-entirely. Set it to `[ ]` to remove the ordering, or declare the exact dependencies you need.
+A GitHub Release runs after every publisher by default, except other GitHub Releases and
+[GitHub comments](/reference/publishers/github-comment/#ordering), so it does not announce a
+release whose images or charts are still missing, and a comment can report it. Defining its
+`after` option replaces that default entirely. Set it to `[ ]` to remove the ordering, or declare
+the exact dependencies you need.
 
 ## Body
 
