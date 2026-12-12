@@ -21,36 +21,36 @@
           repository = mkOption {
             type = types.nullOr (types.strMatching "[^/]+/[^/]+");
             default = null;
-            description = "GitHub repository in owner/name form, inferred from tag.remote when unset.";
+            description = "GitHub repository of the issue or pull request in owner/name form. If unset, the CLI takes it from `tag.remote` when its HTTPS or SSH URL points to the host of `apiUrl` (github.com for api.github.com).";
           };
           token = mkOption {
             type = publisherLib.credential { what = "GitHub API token"; secretOnly = true; };
             default = { env = "GITHUB_TOKEN"; };
-            description = "The GitHub API token.";
+            description = "The GitHub API token: `{ env = \"NAME\"; }` reads it from an environment variable at run time. Only comments written by the account or app this token acts as are edited or deleted.";
           };
           number = mkOption {
             type = types.either types.ints.positive (types.strMatching "[{]var[.][A-Za-z0-9_-]+[}]");
-            description = "Issue or pull request number, or a variable placeholder for one.";
+            description = "Number of the issue or pull request to comment on, or a placeholder such as `\"{var.pr}\"` that `publish --impure --var` fills with a positive integer.";
           };
           marker = mkOption {
             type = types.nonEmptyStr;
             default = name;
             defaultText = lib.literalMD "the instance name";
-            description = "Hidden identifier of the comment on this issue or pull request.";
+            description = "Identifies the comment on the issue or pull request, written into its body as a hidden HTML comment. A run replaces only earlier comments with the same marker. Instances may share a marker on one target only if one runs after the other.";
           };
           mode = mkOption {
             type = types.enum [ "repost" "edit" ];
             default = "repost";
-            description = "Whether to repost the comment or edit it in place.";
+            description = "How a run replaces an earlier comment with the same marker: `repost` posts a new comment and then deletes the old one, `edit` changes the oldest one in place.";
           };
           body = mkOption {
             type = types.str;
-            description = "MiniJinja template for the Markdown comment body.";
+            description = "MiniJinja template for the Markdown body of the comment. The context contains `version`, `commit`, `tag`, `notes`, `var`, `files`, `publishers`, and `report`, a Markdown table of the publishers this comment runs after. A body that renders empty deletes the comment.";
           };
           files = mkOption {
             type = types.attrsOf (types.either publisherLib.artifactFile (types.submodule { }));
             default = { };
-            description = "Named template files from flake outputs or empty sets filled by --artifact.";
+            description = "Files whose contents the body template reads as `files.<name>`. Each is a file in a flake output, or `{ }` for a file that `publish --impure --artifact github-comment.<instance>=<name>=<path>` must give.";
           };
         };
 
@@ -71,7 +71,7 @@
       options.publishers.github-comment = mkOption {
         type = types.attrsOf (types.submodule commentModule);
         default = { };
-        description = "GitHub issue and pull request comment publishers.";
+        description = "GitHub comment publishers for issues and pull requests.";
       };
     };
 }

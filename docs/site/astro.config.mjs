@@ -81,6 +81,7 @@ export default defineConfig({
               items: [
                 { label: 'Overview', slug: 'reference/publishers' },
                 { label: 'Cargo', slug: 'reference/publishers/cargo' },
+                { label: 'GitHub Comment', slug: 'reference/publishers/github-comment' },
                 { label: 'GitHub Release', slug: 'reference/publishers/github-release' },
                 { label: 'npm', slug: 'reference/publishers/npm' },
                 { label: 'OCI: Helm Chart', slug: 'reference/publishers/oci-helm' },
