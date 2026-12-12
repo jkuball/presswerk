@@ -96,7 +96,7 @@ in
       expr = (lib.findFirst (option: option.name == "publishers.github-release.<name>.after") null optionsReference).default;
       expected = {
         kind = "markdown";
-        text = "every publisher that is not a GitHub Release";
+        text = "every publisher except GitHub Release and GitHub comment publishers";
       };
     };
 

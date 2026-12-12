@@ -9,8 +9,10 @@
         imports = [
           (publisherLib.instance {
             type = "github-release";
-            afterDefault = builtins.filter (address: !(lib.hasPrefix "github-release." address)) publisherLib.addresses;
-            afterDefaultText = lib.literalMD "every publisher that is not a GitHub Release";
+            afterDefault = builtins.filter
+              (address: !(lib.hasPrefix "github-release." address || lib.hasPrefix "github-comment." address))
+              publisherLib.addresses;
+            afterDefaultText = lib.literalMD "every publisher except GitHub Release and GitHub comment publishers";
           })
         ];
 
@@ -60,7 +62,7 @@
         config = {
           cycleHint = lib.mkIf
             (!options.after.isDefined || options.after.highestPrio >= 1500)
-            (lib.mkDefault "github-release.${name}.after defaults to every other publisher; set it explicitly to change that");
+            (lib.mkDefault "github-release.${name}.after defaults to every publisher except GitHub Release and GitHub comment publishers; set it explicitly to change that");
           declaration = { inherit (config) apiUrl body token assets; }
             // lib.optionalAttrs (config.repository != null) { inherit (config) repository; };
           # One repository has one release per tag.

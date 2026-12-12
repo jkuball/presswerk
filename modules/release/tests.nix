@@ -1148,6 +1148,23 @@ in
       };
     };
 
+    "test a GitHub comment follows a GitHub Release with both default orders" = {
+      expr =
+        let
+          release = mkRelease {
+            inherit sourceRoot;
+            version = "1.2.3";
+            publishers.github-release.default = { };
+            publishers.github-comment.report.number = 42;
+          };
+        in
+        {
+          release = release.publishers.github-release.default.after;
+          comment = release.publishers.github-comment.report.after;
+        };
+      expected = { release = [ ]; comment = [ "github-release.default" ]; };
+    };
+
     "test shared comment markers must be ordered transitively on the same target" = {
       expr = map
         (after: succeeds (mkRelease {
@@ -1441,7 +1458,7 @@ in
         };
       };
       expected = {
-        default = "publishers form a cycle: github-release.default → oci-image.image → github-release.default (github-release.default.after defaults to every other publisher; set it explicitly to change that)";
+        default = "publishers form a cycle: github-release.default → oci-image.image → github-release.default (github-release.default.after defaults to every publisher except GitHub Release and GitHub comment publishers; set it explicitly to change that)";
         explicit = "publishers form a cycle: github-release.default → oci-image.image → github-release.default";
         mkDefault = "publishers form a cycle: github-release.default → oci-image.image → github-release.default";
         unrelated = "publishers form a cycle: oci-image.a → oci-image.b → oci-image.a";
