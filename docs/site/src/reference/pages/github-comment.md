@@ -1,34 +1,43 @@
-The GitHub comment publisher writes one comment on a GitHub issue or pull request, such as a
-note on a pull request that lists the images and packages its build published. Declare it under
-[`publishers.github-comment`](/reference/options/#publishers.github-comment), keyed by a name of
-your choice:
+The GitHub comment publisher lets a build tell an issue or pull request what it did. A
+pull-request build can list the preview images and packages it published, ready to pull and try;
+a Nix check can post its coverage report, and another CI step the findings of its security scan.
+Every run replaces the comment of the run before, so the pull request keeps one comment that is
+up to date, however often you push.
+
+Declare it under [`publishers.github-comment`](/reference/options/#publishers.github-comment),
+keyed by a name of your choice, with the number of the issue or pull request:
 
 ```nix presswerk-module
 {
-  publishers.github-comment.preview.number = "{var.pr}";
+  publishers.github-comment.preview.number = 123;
 }
 ```
 
-`number` is all it needs: the body defaults to a report of the publishers the comment runs after.
+After the other publishers of the run, the comment on pull request 123 lists what they published.
+For a build that pushed a container image and an npm package, it reads:
 
-`presswerk plan` shows the issue or pull request and the marker of the comment:
+> | Publisher | Target | Status | Artifacts |
+> | --- | --- | --- | --- |
+> | npm.pkg | https://registry.npmjs.org/@owner/project | published | package @owner/project@1.3.0-pr123.1796304193.g0123abc… (created), tag @owner/project@pr123 (created) |
+> | oci-image.app | ghcr.io/owner/project | published | image linux/amd64 (created), image linux/arm64 (created), tag ghcr.io/owner/project:1.3.0-pr123.1796304193.g0123abc… (created), alias ghcr.io/owner/project:pr123 (created) |
 
-```console
-publishers
-  github-comment.preview  owner/project#123
-    comment  preview
-```
+Each row is one publisher: where it writes, whether this run `published` it or found it
+`complete` already, and every artifact with whether this run `created` it or found it `existing`.
+The table is the default [body](#body). A template of your own can add a heading, a pull command,
+or the contents of [files](#files) such as a scan report.
 
-It writes through the issue comments of the GitHub API. Pull requests share their numbers with
-issues, so `number` names either. Review comments on lines of code are not supported.
+In CI, the number of the pull request comes from the run: with `number = "{var.pr}"`,
+`presswerk publish --impure --var pr=123` comments on pull request 123.
+[A comment on the pull request](/guide/impure-publication/#a-comment-on-the-pull-request) in the
+guide shows a complete setup.
 
 ## Target
 
 [`number`](/reference/options/#publishers.github-comment.name.number) is required and has no
 default. It is either the number itself or a placeholder such as `"{var.pr}"`, which
 [`publish --impure --var pr=123`](/guide/impure-publication/#options) fills; the value must be a
-positive integer. A release has no `--var`, so a release writes the number literally: `plan`,
-`prepare`, and `publish` without `--impure` refuse a declaration with a placeholder.
+positive integer. Pull requests share their numbers with issues, so `number` names either. The
+comment goes into the conversation; review comments on lines of code are not supported.
 
 [`repository`](/reference/options/#publishers.github-comment.name.repository),
 [`apiUrl`](/reference/options/#publishers.github-comment.name.apiUrl), and
@@ -39,91 +48,6 @@ long as its host matches `apiUrl`.
 
 A closed issue or a merged pull request is commented like an open one. A locked one fails the run
 before any publisher writes.
-
-## Marker and version
-
-[`marker`](/reference/options/#publishers.github-comment.name.marker), the name of the instance by
-default, identifies the comment. Presswerk writes it into the comment body as a hidden HTML
-comment, together with the version of the run. The profile is not part of it, so a release and an
-impure run with the same marker replace each other's comments. A marker takes no placeholders
-and must not contain `{` or `}`.
-
-A run replaces an existing comment with its marker only if its version is at least the version
-recorded in that comment, in SemVer precedence. An older build that finishes after a newer one
-leaves the newer comment alone, as aliases only move forward. A comment whose recorded version
-cannot be read counts as older and is replaced.
-
-Only comments written by the account or app that the token acts as count: Presswerk compares their
-author with the GraphQL `viewer` of the token, which also resolves for `GITHUB_TOKEN` and other
-GitHub App installation tokens. A comment by anyone else is never edited or deleted, even if it
-carries the marker, so it cannot block later runs with a high version either. If the `viewer`
-cannot be resolved, the run fails before it writes anything.
-
-## Behavior
-
-Presswerk first reads the own comments with the marker. If any of them records a newer version
-than the run, the run writes nothing at all: it replaces no comment, deletes no duplicate, and
-deletes nothing for an empty body. Everything below happens only when the run's version is equal
-to or newer than every recorded one.
-
-[`mode`](/reference/options/#publishers.github-comment.name.mode) decides how a comment replaces
-the one before it:
-
-- **`repost`**, the default: Presswerk posts the new comment first, then deletes the old one, so
-  the newest state always appears at the end of the conversation and GitHub notifies about it.
-- **`edit`**: Presswerk edits the oldest comment with the marker in place, so it keeps its place in
-  the conversation. Without one, it posts a new comment.
-
-In both modes, any further comment with the marker, such as one left by two runs that raced, is
-deleted.
-
-`presswerk publish` lists the comment as `comment <marker>`, `published` when it posted or edited
-it and `already published` when it left it as it was, also because a newer one exists. In the
-`publishers` and `report` of a later comment, that step is `created` or `existing`. A deletion
-reports no step.
-
-A rendered body that is empty or holds only whitespace deletes the comments with the marker and
-posts nothing. A body longer than 65,536 characters, the marker included, fails without writing
-the comment; Presswerk never shortens it. The body is rendered only after the publishers it runs
-after, so they may already have written.
-
-This publisher differs from the others on a retry. A comment is a message, not an artifact:
-
-- with the same version and different content, it is replaced instead of failing the run, so a
-  retry can report what changed since the first attempt;
-- it always reports complete, so `plan` and `prepare` never wait for a comment, and a deleted
-  comment never blocks the next release. They need no token for it.
-
-## Ordering
-
-A GitHub comment runs after every publisher that is not a GitHub comment by default, the GitHub
-Release included, so its body can report all of them. Defining its `after` option replaces that
-default entirely. If a publisher it depends on fails, the comment is skipped.
-
-Two instances may share a marker on the same issue or pull request only if one runs after the
-other, directly or through other publishers. Otherwise they could write the same comment at the
-same time, and module evaluation fails with a duplicate claim. This allows a comment that is posted
-first and replaced by the report at the end:
-
-```nix presswerk-module
-{
-  publishers.github-comment.pending = {
-    number = "{var.pr}";
-    marker = "preview";
-    after = [ ];
-    before = [ "oci-image.app" "npm.pkg" ];
-    body = "⏳ Publishing {{ version }} …";
-  };
-  publishers.github-comment.done = {
-    number = "{var.pr}";
-    marker = "preview";
-    mode = "edit";
-  };
-}
-```
-
-`pending` runs before the image and the package, and `done` after them by default, so `done` runs
-after `pending`. With `mode = "edit"`, `done` turns the pending comment into the report in place.
 
 ## Body
 
@@ -191,6 +115,82 @@ provides:
 `--artifact github-comment.scan=findings=./trivy.md`. Presswerk copies it into the Nix store
 like every `--artifact` file. A `{ }` file without `--artifact` fails the run before anything is
 written. `--artifact` exists only under `--impure`, so a release needs a file from a flake output.
+
+## Ordering
+
+A GitHub comment runs after every publisher that is not a GitHub comment by default, the GitHub
+Release included, so its body can report all of them. Defining its `after` option replaces that
+default entirely. If a publisher it depends on fails, the comment is skipped.
+
+Two instances may share a [marker](#replacing-the-comment) on the same issue or pull request only if one runs after the
+other, directly or through other publishers. Otherwise they could write the same comment at the
+same time, and module evaluation fails with a duplicate claim. This allows a comment that is posted
+first and replaced by the report at the end:
+
+```nix presswerk-module
+{
+  publishers.github-comment.pending = {
+    number = "{var.pr}";
+    marker = "preview";
+    after = [ ];
+    before = [ "oci-image.app" "npm.pkg" ];
+    body = "⏳ Publishing {{ version }} …";
+  };
+  publishers.github-comment.done = {
+    number = "{var.pr}";
+    marker = "preview";
+    mode = "edit";
+  };
+}
+```
+
+`pending` runs before the image and the package, and `done` after them by default, so `done` runs
+after `pending`. With `mode = "edit"`, `done` turns the pending comment into the report in place.
+
+## Replacing the comment
+
+[`marker`](/reference/options/#publishers.github-comment.name.marker), the name of the instance by
+default, identifies the comment. A run replaces the comment with its marker on the same issue or
+pull request, whether the run is a release or an impure run of any profile. The marker is hidden
+in the comment, so readers do not see it. It takes no placeholders and must not contain `{` or
+`}`.
+
+[`mode`](/reference/options/#publishers.github-comment.name.mode) decides how a comment replaces
+the one before it:
+
+- **`repost`**, the default: Presswerk posts the new comment first, then deletes the old one, so
+  the newest state always appears at the end of the conversation and GitHub notifies about it.
+- **`edit`**: Presswerk edits the oldest comment with the marker in place, so it keeps its place in
+  the conversation. Without one, it posts a new comment.
+
+In both modes, one comment of the run remains. Any further one with the marker, such as one left
+by two runs that raced, is deleted.
+
+Beyond that, you can rely on three things:
+
+- **A comment never goes back to an older build.** Each comment records the version of its run.
+  A run with an older version, in SemVer precedence, such as a build of an earlier commit that
+  finishes last, writes nothing at all: it replaces no comment, deletes no duplicate, and deletes
+  nothing for an empty body. A comment whose recorded version cannot be read counts as older.
+- **Only comments of the token are touched.** Presswerk edits and deletes only comments written
+  by the account or app that the token acts as, `GITHUB_TOKEN` and other GitHub App installation
+  tokens included. A comment by anyone else stays as it is, even if it carries the marker, so it
+  cannot hold back later runs either. If Presswerk cannot find out whom the token acts as, the run
+  fails before it writes anything.
+- **A retry reports the retry.** With the same version and different content, a run replaces the
+  comment instead of failing, so it can report what changed since the first attempt. A comment
+  always counts as complete, so `plan` and `prepare` never wait for one and need no token for it,
+  and a deleted comment never blocks the next release.
+
+A rendered body that is empty or holds only whitespace deletes the comments with the marker and
+posts nothing. A body longer than 65,536 characters, the marker included, fails without writing
+the comment; Presswerk never shortens it. The body is rendered only after the publishers it runs
+after, so they may already have written.
+
+`presswerk publish` lists the comment as `comment <marker>`, `published` when it posted or edited
+it and `already published` when it left it as it was, also because a newer one exists. In the
+`publishers` and `report` of a later comment, that step is `created` or `existing`. A deletion
+reports no step.
 
 ## Token
 

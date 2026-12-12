@@ -36,7 +36,7 @@
             type = types.strMatching "[^{}]+";
             default = name;
             defaultText = lib.literalMD "the instance name";
-            description = "Identifies the comment on the issue or pull request, written into its body as a hidden HTML comment. It must not contain `{` or `}`, so it takes no placeholders. A run replaces only earlier comments with the same marker. Instances may share a marker on one target only if one runs after the other.";
+            description = "Identifies the comment on the issue or pull request: a run replaces only earlier comments with the same marker. The marker is hidden in the comment and must not contain `{` or `}`, so it takes no placeholders. Instances may share a marker on one target only if one runs after the other.";
           };
           mode = mkOption {
             type = types.enum [ "repost" "edit" ];

@@ -257,8 +257,8 @@ Both share the marker `preview`, so they write the same comment. `pending` runs 
 and the wheel, and `done` after every publisher that is not a comment, its default, so after
 `pending` too; without that order, module evaluation fails. With `mode = "edit"`, the report
 replaces the pending note in place. Every later run of the pull request replaces the comment again,
-as long as its version is at least the one in the comment. If the image fails, `done` is skipped
-and the pending note stays.
+except a build of an older commit that finishes last: it leaves the newer report alone. If the
+image fails, `done` is skipped and the pending note stays.
 
 The same `publish` command as above writes it. In GitHub Actions, `GITHUB_TOKEN` needs the
 `pull-requests: write` permission.
