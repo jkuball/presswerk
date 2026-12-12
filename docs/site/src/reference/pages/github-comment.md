@@ -14,17 +14,23 @@ keyed by a name of your choice, with the number of the issue or pull request:
 ```
 
 After the other publishers of the run, the comment on pull request 123 lists what they published.
-For a build that pushed a container image and an npm package, it reads:
+For a build that pushed a container image, and whose npm package an earlier attempt had already
+published, it reads:
 
-> | Publisher | Target | Status | Artifacts |
-> | --- | --- | --- | --- |
-> | npm.pkg | https://registry.npmjs.org/@owner/project | published | package @owner/project@1.3.0-pr123.1796304193.g0123abc… (created), tag @owner/project@pr123 (created) |
-> | oci-image.app | ghcr.io/owner/project | published | image linux/amd64 (created), image linux/arm64 (created), tag ghcr.io/owner/project:1.3.0-pr123.1796304193.g0123abc… (created), alias ghcr.io/owner/project:pr123 (created) |
+> - **oci-image.app** published
+>   - image pushed `linux/amd64`
+>   - image pushed `linux/arm64`
+>   - tag pushed `ghcr.io/owner/project:1.3.0-pr123.1796304193.g0123abc`
+>   - alias set `ghcr.io/owner/project:pr123`
+> - **npm.pkg** already published
+>   - package already published `@owner/project@1.3.0-pr123.1796304193.g0123abc`
+>   - tag already set `@owner/project@pr123`
 
-Each row is one publisher: where it writes, whether this run `published` it or found it
-`complete` already, and every artifact with whether this run `created` it or found it `existing`.
-The table is the default [body](#body). A template of your own can add a heading, a pull command,
-or the contents of [files](#files) such as a scan report.
+It says what `presswerk publish` prints, in the same words: each publisher with its status, and
+below it each artifact with what happened to it. A best-effort step that failed reads like
+_alias not moved `ghcr.io/owner/project:latest`_. This list is the default [body](#body). A
+template of your own can add a heading, a pull command, or the contents of [files](#files) such as
+a scan report.
 
 In CI, the number of the pull request comes from the run: with `number = "{var.pr}"`,
 `presswerk publish --impure --var pr=123` comments on pull request 123.
@@ -66,10 +72,10 @@ context contains:
   `artifacts`, a list of what it wrote, each with `kind`, `name`, and `step`: `created`,
   `existing`, or `warning` for a best-effort step that failed, such as an alias that could not
   move. A warning carries no reason, and `report` shows it too.
-- `report`: a ready-made Markdown table of those publishers, without a heading, with the columns
-  Publisher, Target, Status, and Artifacts.
+- `report`: a ready-made nested Markdown list of those publishers, without a heading, like the
+  example at the top of this page.
 
-It defaults to `{{ report }}`, the table alone. A custom template can add to it:
+It defaults to `{{ report }}`, the list alone. A custom template can add to it:
 
 ````nix presswerk-module
 {

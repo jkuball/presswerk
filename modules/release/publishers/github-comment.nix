@@ -46,7 +46,7 @@
           body = mkOption {
             type = types.str;
             default = "{{ report }}";
-            description = "MiniJinja template for the Markdown body of the comment. The context contains `version`, `commit`, `tag`, `notes`, `var`, `files`, `publishers`, and `report`, a Markdown table of the publishers this comment runs after. A body that renders empty deletes the comment.";
+            description = "MiniJinja template for the Markdown body of the comment. The context contains `version`, `commit`, `tag`, `notes`, `var`, `files`, `publishers`, and `report`, a Markdown list of what the publishers this comment runs after wrote, in the words of `presswerk publish`. A body that renders empty deletes the comment.";
           };
           files = mkOption {
             type = types.attrsOf (types.either publisherLib.artifactFile (types.submodule { }));
