@@ -77,9 +77,10 @@ the one before it:
 In both modes, any further comment with the marker, such as one left by two runs that raced, is
 deleted.
 
-`presswerk publish` reports the comment as `comment <marker>`: `created` when it posted or edited
-it, and `existing` when it left it as it was, also because a newer one exists. A deletion reports
-nothing.
+`presswerk publish` lists the comment as `comment <marker>`, `published` when it posted or edited
+it and `already published` when it left it as it was, also because a newer one exists. In the
+`publishers` and `report` of a later comment, that step is `created` or `existing`. A deletion
+reports no step.
 
 A rendered body that is empty or holds only whitespace deletes the comments with the marker and
 posts nothing. A body longer than 65,536 characters, the marker included, fails without writing
