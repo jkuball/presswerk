@@ -6,6 +6,7 @@
 //! with JSON in and out.
 
 pub mod cargo;
+pub mod github_comment;
 pub mod github_release;
 pub mod npm;
 pub mod oci;
@@ -32,6 +33,7 @@ pub const TYPES: &[Registration] = &[
     Registration::of::<github_release::GithubRelease>(),
     Registration::of::<cargo::Cargo>(),
     Registration::of::<python::Python>(),
+    Registration::of::<github_comment::GithubComment>(),
 ];
 
 /// One declared publisher of a release, such as one GitHub Release or one OCI repository.
@@ -40,6 +42,11 @@ pub trait Publisher: Send + Sync {
     /// declaration cannot express that version, such as a tag template that renders an invalid
     /// tag, so `plan`, `prepare`, and `publish` stop before anything is written.
     fn describe(&self, version: &Version, tag: &str) -> Result<Description, String>;
+
+    /// Whether decisions about the body require the final results of upstream publishers.
+    fn needs_results(&self) -> bool {
+        false
+    }
 
     /// The local files the release needs, as store paths with a label, such as `asset tool`.
     /// `publish` fetches them before anything is written.
@@ -115,6 +122,8 @@ pub trait PublisherType: Publisher + Sized + 'static {
     const NAME: &'static str;
     /// Earlier names of the key that declarations may still use.
     const ALIASES: &'static [&'static str] = &[];
+    /// A declaration field whose files are replaced individually by --artifact address=name=path.
+    const NAMED_FILES: Option<&'static str> = None;
 
     /// Parses and validates one instance, without the core's `after` and `claims`. Pure: no
     /// environment, network, or store access.
@@ -172,6 +181,7 @@ type ReplaceArtifacts = fn(&mut Value, &[PathBuf], &Path) -> Result<Vec<Replaced
 pub struct Registration {
     pub name: &'static str,
     pub aliases: &'static [&'static str],
+    pub named_files: Option<&'static str>,
     decode: Decode,
     resolve_target: fn(&mut Value, &Path, &Tag, &str) -> Result<(), DeclarationError>,
     /// [`PublisherType::replace_artifacts`] of the type.
@@ -184,6 +194,7 @@ impl Registration {
         Self {
             name: T::NAME,
             aliases: T::ALIASES,
+            named_files: T::NAMED_FILES,
             decode: decode::<T>,
             resolve_target: T::resolve_target,
             replace_artifacts: T::replace_artifacts,
@@ -302,6 +313,7 @@ pub struct Session {
     /// Whether this is a `publish --impure` run: no Git tag, and aliases may move to a
     /// pre-release, still only forward.
     pub impure: bool,
+    pub variables: BTreeMap<String, String>,
 }
 
 /// What a publisher gets for one call: the session, its own address, and where to report.
@@ -309,6 +321,7 @@ pub struct Context<'a> {
     pub session: &'a Session,
     /// The publisher's address, such as `oci-image.default`.
     pub address: &'a str,
+    pub upstream: Option<&'a crate::publication::Upstream>,
     progress: &'a (dyn Fn(&ArtifactStep) + Sync),
     warnings: &'a (dyn Fn(Warning) + Sync),
 }
@@ -322,6 +335,7 @@ impl Session {
             changelog: declaration.changelog.path.clone(),
             trusted_predecessor: None,
             impure: false,
+            variables: BTreeMap::new(),
         }
     }
 }
@@ -334,6 +348,7 @@ impl<'a> Context<'a> {
         Self {
             session,
             address,
+            upstream: None,
             progress: &|_| {},
             warnings: &|_| {},
         }
@@ -575,14 +590,28 @@ impl<'de> Deserialize<'de> for Publishers {
 /// Checks that no two publishers write the same remote object for `version`, with each claim's
 /// key rendered for it.
 pub fn check_claims(publishers: &Publishers, version: &Version) -> Result<(), String> {
-    let mut claimed: BTreeMap<Claim, (String, String)> = BTreeMap::new();
+    let mut claimed: BTreeMap<Claim, Vec<(String, String)>> = BTreeMap::new();
     for (address, claim) in publishers.claims().map_err(|error| error.to_string())? {
         let template = claim.key.clone();
         let claim = Claim {
             key: shared::template::render(&claim.key, version),
             ..claim
         };
-        if let Some((other, other_template)) = claimed.get(&claim) {
+        for (other, other_template) in claimed.get(&claim).into_iter().flatten() {
+            if other != &address
+                && other.starts_with("github-comment.")
+                && address.starts_with("github-comment.")
+            {
+                let nodes = publishers.nodes().map_err(|error| error.to_string())?;
+                let indexes = crate::publication::node_indexes(&nodes);
+                let a = indexes[address.as_str()];
+                let b = indexes[other.as_str()];
+                if crate::publication::ancestors(&nodes, &indexes, a).contains(&b)
+                    || crate::publication::ancestors(&nodes, &indexes, b).contains(&a)
+                {
+                    continue;
+                }
+            }
             let as_written = if *other_template == template {
                 String::new()
             } else {
@@ -593,7 +622,7 @@ pub fn check_claims(publishers: &Publishers, version: &Version) -> Result<(), St
                 claim.key, claim.destination
             ));
         }
-        claimed.insert(claim, (address, template));
+        claimed.entry(claim).or_default().push((address, template));
     }
     Ok(())
 }

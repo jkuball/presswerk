@@ -243,6 +243,7 @@ in
             key = "v{version}";
           }];
         };
+        publishers.github-comment = { };
         publishers.oci-image = { };
         publishers.oci-helm = { };
         publishers.npm = { };
@@ -1123,6 +1124,61 @@ in
       };
     };
 
+    "test GitHub comments default to reporting non-comment publishers" = {
+      expr = (mkRelease {
+        inherit sourceRoot;
+        version = "1.2.3";
+        publishers.oci-image.app = imagePublisher;
+        publishers.github-comment.other.number = 1;
+        publishers.github-comment.scan = {
+          number = "{var.pr}";
+          files = { input = image; findings = { }; };
+        };
+      }).publishers.github-comment.scan;
+      expected = {
+        after = [ "oci-image.app" ];
+        apiUrl = "https://api.github.com";
+        number = "{var.pr}";
+        mode = "repost";
+        marker = "scan";
+        body = "{{ report }}";
+        token.env = "GITHUB_TOKEN";
+        files = { input = "${image}"; findings = { }; };
+        claims = [{ destination = "https://api.github.com/repos/<tag.remote>/issues/comments/${builtins.hashString "sha256" "scan"}"; key = "{var.pr}"; }];
+      };
+    };
+
+    "test a GitHub comment follows a GitHub Release with both default orders" = {
+      expr =
+        let
+          release = mkRelease {
+            inherit sourceRoot;
+            version = "1.2.3";
+            publishers.github-release.default = { };
+            publishers.github-comment.report.number = 42;
+          };
+        in
+        {
+          release = release.publishers.github-release.default.after;
+          comment = release.publishers.github-comment.report.after;
+        };
+      expected = { release = [ ]; comment = [ "github-release.default" ]; };
+    };
+
+    "test shared comment markers must be ordered transitively on the same target" = {
+      expr = map
+        (after: succeeds (mkRelease {
+          inherit sourceRoot;
+          version = "1.2.3";
+          publishers.github-comment = {
+            pending = { number = 1; marker = "same"; };
+            middle = { number = 2; after = [ "github-comment.pending" ]; };
+            done = { number = 1; marker = "same"; inherit after; };
+          };
+        })) [ [ ] [ "github-comment.middle" ] ];
+      expected = [ false true ];
+    };
+
     "test GitHub Releases without a repository use the tag remote" = {
       expr =
         let
@@ -1402,7 +1458,7 @@ in
         };
       };
       expected = {
-        default = "publishers form a cycle: github-release.default → oci-image.image → github-release.default (github-release.default.after defaults to every other publisher; set it explicitly to change that)";
+        default = "publishers form a cycle: github-release.default → oci-image.image → github-release.default (github-release.default.after defaults to every publisher except GitHub Release and GitHub comment publishers; set it explicitly to change that)";
         explicit = "publishers form a cycle: github-release.default → oci-image.image → github-release.default";
         mkDefault = "publishers form a cycle: github-release.default → oci-image.image → github-release.default";
         unrelated = "publishers form a cycle: oci-image.a → oci-image.b → oci-image.a";
@@ -1415,6 +1471,7 @@ in
         versionFiles.cargo.example = exampleCargo;
       }).publishers;
       expected = {
+        github-comment = { };
         github-release = { };
         oci-image = { };
         oci-helm = { };
@@ -2228,12 +2285,12 @@ in
         release = true;
         pr = {
           impure = true;
-          publishers = { cargo = [ ]; github-release = [ ]; npm = [ ]; oci-helm = [ ]; oci-image = [ "app" ]; python = [ "lib" ]; };
+          publishers = { cargo = [ ]; github-comment = [ ]; github-release = [ ]; npm = [ ]; oci-helm = [ ]; oci-image = [ "app" ]; python = [ "lib" ]; };
           aliases = [ "pr{var.pr}" ];
         };
         snapshot = {
           aliases = [ "snapshot-{var.channel}" ];
-          publishers = { cargo = [ ]; github-release = [ ]; npm = [ ]; oci-helm = [ ]; oci-image = [ "app" ]; python = [ ]; };
+          publishers = { cargo = [ ]; github-comment = [ ]; github-release = [ ]; npm = [ ]; oci-helm = [ ]; oci-image = [ "app" ]; python = [ ]; };
         };
         main = { impure = true; tags = [ ]; };
       };

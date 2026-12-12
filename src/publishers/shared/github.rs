@@ -1,16 +1,125 @@
-use super::GithubClient;
 use crate::declaration::{DeclarationError, Tag};
+use crate::publication::PublicationError;
 use crate::publishers::{Claim, shared};
 use serde_json::{Value, json};
+use std::fmt;
 use std::path::Path;
 use std::process::Command;
 use url::Url;
 
-pub(super) fn resolve_target(
+pub(crate) fn validate_target(repository: Option<&str>, api: &str) -> Result<(), DeclarationError> {
+    if let Some(repository) = repository {
+        let mut parts = repository.split('/');
+        if parts.next().is_none_or(str::is_empty)
+            || parts.next().is_none_or(str::is_empty)
+            || parts.next().is_some()
+        {
+            return Err(DeclarationError::Invalid(format!(
+                "GitHub repository {repository:?} must use owner/name form"
+            )));
+        }
+    }
+    let api_url = Url::parse(api).map_err(|error| {
+        DeclarationError::Invalid(format!("invalid GitHub API URL {:?}: {error}", api))
+    })?;
+    if !matches!(api_url.scheme(), "http" | "https")
+        || api_url.cannot_be_a_base()
+        || api_url.query().is_some()
+        || api_url.fragment().is_some()
+    {
+        return Err(DeclarationError::Invalid(format!(
+            "GitHub API URL {:?} must be an HTTP(S) base URL",
+            api
+        )));
+    }
+    Ok(())
+}
+
+#[derive(Clone)]
+pub struct GithubClient {
+    agent: ureq::Agent,
+    pub(crate) api_url: Url,
+    token: String,
+}
+
+impl fmt::Debug for GithubClient {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("GithubClient")
+            .field("api_url", &self.api_url)
+            .field("token", &"[redacted]")
+            .finish_non_exhaustive()
+    }
+}
+
+impl GithubClient {
+    pub fn new(api_url: &str, token: impl Into<String>) -> Result<Self, PublicationError> {
+        let api_url = Url::parse(api_url).map_err(|error| {
+            PublicationError::new(format!("invalid GitHub API URL {api_url:?}: {error}"))
+        })?;
+        Ok(Self {
+            agent: ureq::AgentBuilder::new().build(),
+            api_url,
+            token: token.into(),
+        })
+    }
+
+    pub(crate) fn endpoint(
+        &self,
+        repository: &str,
+        suffix: &[&str],
+    ) -> Result<Url, PublicationError> {
+        Self::api_endpoint(&self.api_url, repository, suffix)
+    }
+
+    fn api_endpoint(
+        api_url: &Url,
+        repository: &str,
+        suffix: &[&str],
+    ) -> Result<Url, PublicationError> {
+        let (owner, name) = repository.split_once('/').ok_or_else(|| {
+            PublicationError::new(format!(
+                "GitHub repository {repository:?} must use owner/name form"
+            ))
+        })?;
+        if owner.is_empty() || name.is_empty() || name.contains('/') {
+            return Err(PublicationError::new(format!(
+                "GitHub repository {repository:?} must use owner/name form"
+            )));
+        }
+
+        let mut url = api_url.clone();
+        let mut segments = url.path_segments_mut().map_err(|()| {
+            PublicationError::new(format!(
+                "GitHub API URL {api_url:?} cannot contain path segments"
+            ))
+        })?;
+        segments.pop_if_empty();
+        segments.push("repos").push(owner).push(name);
+        for segment in suffix {
+            segments.push(segment);
+        }
+        drop(segments);
+        Ok(url)
+    }
+
+    pub(crate) fn request(&self, method: &str, url: &Url) -> ureq::Request {
+        self.agent
+            .request(method, url.as_str())
+            .set("Accept", "application/vnd.github+json")
+            .set("Authorization", &format!("Bearer {}", self.token))
+            .set("X-GitHub-Api-Version", "2022-11-28")
+            .set("User-Agent", "presswerk")
+    }
+}
+
+pub(crate) fn resolve_target(
     declaration: &mut Value,
     workdir: &Path,
     tag: &Tag,
     address: &str,
+    suffix: &[&str],
+    key: String,
 ) -> Result<(), DeclarationError> {
     let api = declaration["apiUrl"]
         .as_str()
@@ -32,14 +141,14 @@ pub(super) fn resolve_target(
     let parsed = Url::parse(api)
         .map_err(|error| DeclarationError::Invalid(format!("{address}.apiUrl: {error}")))?;
     let lower = repository.to_ascii_lowercase();
-    let mut endpoint = GithubClient::api_endpoint(&parsed, &lower, &[])
+    let mut endpoint = GithubClient::api_endpoint(&parsed, &lower, suffix)
         .map_err(|error| DeclarationError::Invalid(error.to_string()))?;
     // Credentials do not distinguish two objects on the same server.
     let _ = endpoint.set_username("");
     let _ = endpoint.set_password(None);
     let claim = Claim {
         destination: endpoint.into(),
-        key: tag.format.clone(),
+        key,
     };
     let mut claims: Vec<Claim> = declaration
         .get("claims")
@@ -47,8 +156,12 @@ pub(super) fn resolve_target(
         .transpose()?
         .unwrap_or_default();
     let declared = format!(
-        "{base}/repos/{}",
-        if inferred { "<tag.remote>" } else { &lower }
+        "{base}/repos/{}{}",
+        if inferred { "<tag.remote>" } else { &lower },
+        suffix
+            .iter()
+            .map(|part| format!("/{part}"))
+            .collect::<String>()
     );
     for original in &mut claims {
         if original.destination == declared {

@@ -1,7 +1,7 @@
 //! The GitHub Release publisher: creates a release for the tag, uploads its assets into the
 //! draft, and publishes it.
 
-mod repository;
+pub use crate::publishers::shared::github::GithubClient;
 
 use crate::declaration::{DeclarationError, Tag, validate_template};
 use crate::publication::{
@@ -16,7 +16,6 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use url::Url;
@@ -47,33 +46,7 @@ fn default_github_release_body() -> String {
 
 impl GithubReleaseDeclaration {
     fn validate(&self) -> Result<(), DeclarationError> {
-        if let Some(repository) = &self.repository {
-            let mut parts = repository.split('/');
-            if parts.next().is_none_or(str::is_empty)
-                || parts.next().is_none_or(str::is_empty)
-                || parts.next().is_some()
-            {
-                return Err(DeclarationError::Invalid(format!(
-                    "GitHub repository {repository:?} must use owner/name form"
-                )));
-            }
-        }
-        let api_url = Url::parse(&self.api_url).map_err(|error| {
-            DeclarationError::Invalid(format!(
-                "invalid GitHub API URL {:?}: {error}",
-                self.api_url
-            ))
-        })?;
-        if !matches!(api_url.scheme(), "http" | "https")
-            || api_url.cannot_be_a_base()
-            || api_url.query().is_some()
-            || api_url.fragment().is_some()
-        {
-            return Err(DeclarationError::Invalid(format!(
-                "GitHub API URL {:?} must be an HTTP(S) base URL",
-                self.api_url
-            )));
-        }
+        shared::github::validate_target(self.repository.as_deref(), &self.api_url)?;
         validate_template(
             &self.body,
             "publishers.github-release.<name>.body",
@@ -187,7 +160,7 @@ impl PublisherType for GithubRelease {
         tag: &Tag,
         address: &str,
     ) -> Result<(), DeclarationError> {
-        repository::resolve_target(declaration, workdir, tag, address)
+        shared::github::resolve_target(declaration, workdir, tag, address, &[], tag.format.clone())
     }
 
     fn from_declaration(declaration: &Value) -> Result<Self, DeclarationError> {
@@ -284,79 +257,7 @@ pub trait GithubReleaseReader {
     ) -> Result<GithubReleaseState, PublicationError>;
 }
 
-#[derive(Clone)]
-pub struct GithubClient {
-    agent: ureq::Agent,
-    api_url: Url,
-    token: String,
-}
-
-impl fmt::Debug for GithubClient {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("GithubClient")
-            .field("api_url", &self.api_url)
-            .field("token", &"[redacted]")
-            .finish_non_exhaustive()
-    }
-}
-
 impl GithubClient {
-    pub fn new(api_url: &str, token: impl Into<String>) -> Result<Self, PublicationError> {
-        let api_url = Url::parse(api_url).map_err(|error| {
-            PublicationError::new(format!("invalid GitHub API URL {api_url:?}: {error}"))
-        })?;
-        Ok(Self {
-            agent: ureq::AgentBuilder::new().build(),
-            api_url,
-            token: token.into(),
-        })
-    }
-
-    fn endpoint(&self, repository: &str, suffix: &[&str]) -> Result<Url, PublicationError> {
-        Self::api_endpoint(&self.api_url, repository, suffix)
-    }
-
-    fn api_endpoint(
-        api_url: &Url,
-        repository: &str,
-        suffix: &[&str],
-    ) -> Result<Url, PublicationError> {
-        let (owner, name) = repository.split_once('/').ok_or_else(|| {
-            PublicationError::new(format!(
-                "GitHub repository {repository:?} must use owner/name form"
-            ))
-        })?;
-        if owner.is_empty() || name.is_empty() || name.contains('/') {
-            return Err(PublicationError::new(format!(
-                "GitHub repository {repository:?} must use owner/name form"
-            )));
-        }
-
-        let mut url = api_url.clone();
-        let mut segments = url.path_segments_mut().map_err(|()| {
-            PublicationError::new(format!(
-                "GitHub API URL {api_url:?} cannot contain path segments"
-            ))
-        })?;
-        segments.pop_if_empty();
-        segments.push("repos").push(owner).push(name);
-        for segment in suffix {
-            segments.push(segment);
-        }
-        drop(segments);
-        Ok(url)
-    }
-
-    fn request(&self, method: &str, url: &Url) -> ureq::Request {
-        self.agent
-            .request(method, url.as_str())
-            .set("Accept", "application/vnd.github+json")
-            .set("Authorization", &format!("Bearer {}", self.token))
-            .set("X-GitHub-Api-Version", "2022-11-28")
-            .set("User-Agent", "presswerk")
-    }
-
     /// The repository's web URL, e.g. `https://github.com/owner/project`.
     fn repository_url(&self, repository: &str) -> Result<Url, PublicationError> {
         #[derive(Deserialize)]

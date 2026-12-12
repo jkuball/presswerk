@@ -51,7 +51,7 @@ Every field is required unless noted otherwise, and unknown fields are rejected.
   `emoji`, a `description`, and a `semver` level of `"major"`, `"minor"`, `"patch"`, or `null`.
   `conventional.catalog` is keyed by lowercase type, and each entry has a `title` and a `semver`
   level.
-- `publishers`: keyed by publisher type, `cargo`, `github-release`, `npm`, `oci-helm`, `oci-image`, or `python`, and then by
+- `publishers`: keyed by publisher type, `cargo`, `github-comment`, `github-release`, `npm`, `oci-helm`, `oci-image`, or `python`, and then by
   name. All may be empty. Every publisher has `after`, a list of publisher addresses in
   `<type>.<name>` form that must complete first. It may be missing in older declarations and then
   means an empty list. The module-only `before` option never enters the declaration. A credential
@@ -87,6 +87,11 @@ Every field is required unless noted otherwise, and unknown fields are rejected.
   `python` may be missing in older declarations. A Python publisher has the project `name`, the
   absolute store path of its `distributions` directory, a `repositoryUrl` and an `indexUrl`, and a
   `username` and a `password` credential.
+  `github-comment` may be missing in older declarations. A GitHub comment publisher has an `apiUrl`,
+  a `repository` like a GitHub Release publisher's, a `token` credential, the issue or pull request
+  `number`, a positive integer or a `{var.<key>}` placeholder, a `marker`, a `mode` of `repost` or
+  `edit`, a MiniJinja `body` template, and `files`, which maps file names to absolute store paths of
+  files, or to `{}` for a file that `--artifact` must give.
   Claim keys and the fields that a publisher's reference names may contain a `{var.<key>}`
   placeholder, which only `presswerk publish --impure --var <key>=<value>` fills, and a placeholder
   in any other field fails it. `plan`, `prepare`, and `publish` without `--impure` refuse every

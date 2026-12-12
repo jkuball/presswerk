@@ -671,13 +671,34 @@ fn substitute_in<'a>(
 ) -> Result<(), DeclarationError> {
     match value {
         Value::String(text) => {
+            if matches!(steps.as_slice(), [Step::Key(kind), Step::Key(_), Step::Key(field)] if kind == "github-comment" && field == "body")
+            {
+                // A Jinja body can read one variable, or consume the entire map dynamically.
+                let environment = Environment::new();
+                let template = environment.template_from_str(text).map_err(|error| {
+                    DeclarationError::Invalid(format!(
+                        "invalid MiniJinja template in {}: {error}",
+                        display_path(steps)
+                    ))
+                })?;
+                let reads = template.undeclared_variables(true);
+                used.extend(
+                    variables
+                        .keys()
+                        .filter(|key| {
+                            reads.contains("var") || reads.contains(&format!("var.{key}"))
+                        })
+                        .map(String::as_str),
+                );
+                return Ok(());
+            }
             if !text.contains(VARIABLE_PREFIX) {
                 return Ok(());
             }
             let path = display_path(steps);
             if !takes_variables(steps) {
                 return Err(DeclarationError::Invalid(format!(
-                    "{path} uses a {{var.<key>}} placeholder, which only OCI image tags and aliases, npm tag and aliases, and claims take"
+                    "{path} uses a {{var.<key>}} placeholder, which only OCI image tags and aliases, npm tag and aliases, GitHub comment number, and claims take"
                 )));
             }
             let mut rendered = String::with_capacity(text.len());
@@ -744,7 +765,7 @@ fn takes_variables(steps: &[Step]) -> bool {
         // The key of a claim, such as `claims[0].key`.
         [Step::Index(_), Step::Key(key)] => field("claims") && key == "key",
         // A plain field, such as npm's `tag`.
-        [] => kind == "npm" && field("tag"),
+        [] => (kind == "npm" && field("tag")) || (kind == "github-comment" && field("number")),
         _ => false,
     }
 }
@@ -1016,6 +1037,51 @@ mod tests {
             error.contains("uses a {var.<key>} placeholder, which only OCI image tags"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn comment_numbers_and_body_variables_resolve_before_checking_marker_claims() {
+        let config = |after: &[&str]| {
+            declaration(|d| {
+                d["tag"]["remote"] = json!("https://github.com/Owner/Project.git");
+                let pending = json!({"apiUrl":"https://api.github.com","number":"{var.pr}","marker":"scan","mode":"edit","body":"{{var.channel}}","files":{},"token":{"env":"GITHUB_TOKEN"}});
+                let mut done = pending.clone();
+                done["number"] = json!(42);
+                done["repository"] = json!("owner/project");
+                done["after"] = json!(after);
+                d["publishers"] = json!({"github-comment":{"pending":pending,"done":done}});
+            })
+        };
+        let vars = impure(&[("pr", "042"), ("channel", "nightly")]);
+        for (after, ordered) in [(&[][..], false), (&["github-comment.pending"][..], true)] {
+            let mut d = ReleaseDeclaration::from_json_with(&config(after), &vars).unwrap();
+            d.publishers
+                .resolve_targets(std::path::Path::new("."), &d.tag)
+                .unwrap();
+            assert_eq!(
+                d.publishers.get("github-comment", "pending").unwrap()["repository"],
+                "Owner/Project"
+            );
+            assert_eq!(
+                crate::publishers::check_claims(&d.publishers, &d.version).is_ok(),
+                ordered
+            );
+        }
+        let config = config(&[]);
+        assert!(ReleaseDeclaration::from_json(&config).is_err());
+        for pr in ["0", "-1", "1.2", "no"] {
+            assert!(
+                ReleaseDeclaration::from_json_with(
+                    &config,
+                    &impure(&[("pr", pr), ("channel", "edge")])
+                )
+                .is_err()
+            );
+        }
+        let err =
+            ReleaseDeclaration::from_json_with(&config, &impure(&[("pr", "42"), ("typo", "edge")]))
+                .unwrap_err();
+        assert!(err.to_string().contains("--var typo has no"), "{err}");
     }
 
     #[test]

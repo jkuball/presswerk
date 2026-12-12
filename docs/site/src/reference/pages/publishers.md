@@ -10,6 +10,9 @@ Every publisher follows the same rules on a retry:
 - missing state is created;
 - conflicting state fails the run.
 
+A [GitHub comment](/reference/publishers/github-comment/#behavior) is a message rather than an
+artifact, so it replaces its earlier comment instead.
+
 No publisher is required: a release without publishers consists of its tag alone. A release is
 complete once its tag points to the release commit on the remote and every publisher it declared
 reports its own part as complete. Before `plan` and `prepare` start the next release, they check the
@@ -22,6 +25,7 @@ publisher's page.
 Presswerk has these built-in publishers:
 
 - [Cargo](/reference/publishers/cargo/) for crates on crates.io and alternative registries
+- [GitHub Comment](/reference/publishers/github-comment/) for comments on issues and pull requests
 - [GitHub Release](/reference/publishers/github-release/)
 - [npm](/reference/publishers/npm/) for package tarballs
 - [OCI: Helm Chart](/reference/publishers/oci-helm/) for packaged charts in OCI registries

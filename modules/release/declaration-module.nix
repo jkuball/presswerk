@@ -176,11 +176,21 @@
           })
           publisher.claims)
         publisherNodes);
+      orderedComments = a: b:
+        let
+          ancestors = address: map (node: node.key) (builtins.genericClosure {
+            startSet = [{ key = address; }];
+            operator = node: map (key: { inherit key; }) publisherNodes.${node.key}.resolvedAfter;
+          });
+        in
+        lib.hasPrefix "github-comment." a && lib.hasPrefix "github-comment." b
+        && (builtins.elem a (ancestors b) || builtins.elem b (ancestors a));
       sharedClaims = lib.concatLists (lib.imap0
         (index: claim: map
           (other: { inherit claim other; })
           (builtins.filter
-            (other: other.destination == claim.destination && other.key == claim.key && other.address != claim.address)
+            (other: other.destination == claim.destination && other.key == claim.key && other.address != claim.address
+              && !(orderedComments claim.address other.address))
             (lib.drop (index + 1) publisherClaims)))
         publisherClaims);
 

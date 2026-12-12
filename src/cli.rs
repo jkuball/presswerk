@@ -72,8 +72,12 @@ pub enum Command {
             requires = "impure"
         )]
         profile: String,
-        /// With `--impure`: an archive that replaces the store paths of one publisher, such as `npm.lib=./lib.tgz`. Repeatable; a Python publisher takes several. Presswerk reads only the version embedded in it.
-        #[arg(long = "artifact", value_name = "PUBLISHER=PATH", requires = "impure")]
+        /// With `--impure`: replace a publisher's artifact, such as `npm.lib=./lib.tgz`, or a named comment file, such as `github-comment.scan=findings=./trivy.md`. Repeatable.
+        #[arg(
+            long = "artifact",
+            value_name = "PUBLISHER=[FILE=]PATH",
+            requires = "impure"
+        )]
         artifacts: Vec<String>,
         /// With `--impure`: fills the placeholder `{var.<KEY>}` in the profile's publishers. Repeatable; a placeholder without a value or a value no placeholder uses fails the run.
         #[arg(long = "var", value_name = "KEY=VALUE", requires = "impure")]

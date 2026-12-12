@@ -267,6 +267,7 @@ fn plan_session(
             .and(plan.previous_release.as_ref())
             .map(|previous| previous.version.clone()),
         secrets,
+        variables: Default::default(),
         impure: false,
     }
 }

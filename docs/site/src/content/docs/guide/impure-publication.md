@@ -176,6 +176,9 @@ These options are only valid with `--impure`:
   takes and where it reads their version; a publisher that takes none fails the run. Presswerk
   copies every file into the Nix store first, so a retry with the same bytes changes nothing, even
   from another workspace, and other bytes under the same version fail.
+  A [GitHub comment](/reference/publishers/github-comment/#files) takes named files instead, as
+  `--artifact <publisher>=<file>=<path>`, such as
+  `--artifact github-comment.scan=findings=./trivy.md`.
 
 ## Examples
 
@@ -216,6 +219,49 @@ version.
 Run the builds of one pull request one at a time, with its own concurrency group in CI. OCI aliases
 and the npm dist-tag of the upload only move forward, but a concurrent run can still interleave
 between reading and writing one, and the later write wins.
+
+### A comment on the pull request
+
+A [GitHub comment](/reference/publishers/github-comment/) tells the pull request what its build
+published. Add it to the profile `pr`, not to the release: its number is a placeholder, and only
+`--impure` fills one. This profile posts a pending comment before anything is written and turns
+it into the report at the end:
+
+```nix title="flake.nix"
+presswerk.pr = presswerk.lib.mkRelease ({ lib, ... }: {
+  imports = [ release ];
+  impure = true;
+  publishers.github-release.default.enable = false;
+  publishers.oci-image.app.aliases = lib.mkForce [ "pr{var.pr}" ];
+  publishers.github-comment.pending = {
+    number = "{var.pr}";
+    marker = "preview";
+    after = [ ];
+    before = [ "oci-image.app" "python.lib" ];
+    body = "⏳ Publishing {{ version }} …";
+  };
+  publishers.github-comment.done = {
+    number = "{var.pr}";
+    marker = "preview";
+    mode = "edit";
+    body = ''
+      ### Preview {{ version }}
+
+      {{ report }}
+    '';
+  };
+});
+```
+
+Both share the marker `preview`, so they write the same comment. `pending` runs before the image
+and the wheel, and `done` after every publisher that is not a comment, its default, so after
+`pending` too; without that order, module evaluation fails. With `mode = "edit"`, the report
+replaces the pending note in place. Every later run of the pull request replaces the comment again,
+except a build of an older commit that finishes last: it leaves the newer report alone. If the
+image fails, `done` is skipped and the pending note stays.
+
+The same `publish` command as above writes it. In GitHub Actions, `GITHUB_TOKEN` needs the
+`pull-requests: write` permission.
 
 ### A repository that only publishes its main branch
 

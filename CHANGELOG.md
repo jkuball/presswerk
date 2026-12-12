@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+- ✨ A `github-comment` publisher writes one comment on a GitHub issue or pull request, such as a
+  list of what a pull-request build published in the words of `presswerk publish`, and replaces it
+  on later runs.
+
 ## [0.28.0] - 2026-12-12
 
 - ✨ `tag.remote` names the Git remote of the release tags, a remote name or a URL, so the remote no
