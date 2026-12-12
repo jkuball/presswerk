@@ -2,6 +2,7 @@ import cargoPage from './pages/cargo.md?raw';
 import changelogPage from './pages/changelog.md?raw';
 import cliPage from './pages/cli.md?raw';
 import declarationSchemaPage from './pages/declaration-schema.md?raw';
+import githubCommentPage from './pages/github-comment.md?raw';
 import githubReleasePage from './pages/github-release.md?raw';
 import ociHelmPage from './pages/oci-helm.md?raw';
 import analyzersPage from './pages/analyzers.md?raw';
@@ -182,6 +183,15 @@ export const referencePages: ReferencePage[] = [
     markdown: ({ options }, base, target) =>
       fill(cargoPage, base, {
         options: optionList(options, 'publishers.cargo.', 3, target),
+      }),
+  },
+  {
+    slug: 'reference/publishers/github-comment',
+    title: 'GitHub comment publisher',
+    description: 'The GitHub comment publisher for issues and pull requests: target, marker and version, behavior, body, files, token, and options.',
+    markdown: ({ options }, base, target) =>
+      fill(githubCommentPage, base, {
+        options: optionList(options, 'publishers.github-comment.', 3, target),
       }),
   },
   {
