@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.27.1] - 2026-12-12
 
 - 🐛 The flake now reads the `Cargo.lock` entry of each `versionFiles.cargo` crate as a version
   source, so a stale lock file fails evaluation.
@@ -11,6 +11,24 @@
 - 🐛 `plan` and `prepare` now take only the crate's own entry in `Cargo.lock`, the one without a
   `source`, and `prepare` refuses to change its version while an external package of the same name
   is referenced in the lock file.
+
+<details>
+<summary>Commits (12)</summary>
+
+- 🐛 Refuse Cargo.lock bumps that could leave stale dependency references
+- 🐛 Report a pending release commit without its changelog section
+- 🐛 Check every version file before publishing a new release
+- 🐛 Select only local packages when reading or writing Cargo.lock
+- 🐛 Read the local Cargo.lock package as a flake version source
+- 📝 (docs): Show the refusal for a crate that shares its name with an external package
+- 📝 (docs): Say that prepare refuses a version change next to an external package of the same name
+- 📝 (docs): Exclude the badge from the publish check and name the checked workspace entries
+- 📝 Add a changelog line for the local Cargo.lock entry
+- 📝 (docs): Show the error for an invalid release commit in recovery
+- 📝 Add changelog lines for version file sources and invalid release commits
+- 📝 (docs): Document Cargo.lock as a version source and invalid release commits
+
+</details>
 
 ## [0.27.0] - 2026-12-08
 
