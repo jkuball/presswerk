@@ -16,7 +16,8 @@ with different subject syntax.
   ordinary commits.
 - A **release commit** changes the declared version compared with its first parent. Create it with
   `prepare`, which also writes every version file and the matching section in the changelog. A
-  release commit written by hand must get all of that right itself.
+  release commit written by hand must get all of that right itself. One without its changelog
+  section is an [invalid release commit](#invalid-release-commits).
 - The **master record** of a release is the flake at its release commit: the committed version,
   `flake.lock`, release declaration, and frozen notes. Uncommitted changes are never part of it.
 - A **pressing** is published state made from the master record. Today that is the annotated Git tag
@@ -53,6 +54,14 @@ reports the pending commit and refuses to prepare another release until the pend
 or reverted. On the pending release commit itself, `prepare` has nothing to do and succeeds. `plan`
 treats the pending release as the previous one and shows what would follow it.
 
+### Invalid release commits
+
+A commit that changes the declared version is a release commit, even if its changelog has no
+section for the new version. `publish` refuses such a commit, so it can never be published. `plan`
+and `prepare` report it right away as an invalid release commit and tell you to revert it, instead
+of waiting for it like a pending release. See
+[Recovery](../recovery/#invalid-release-commit).
+
 ## The strict boundary
 
 - One version belongs to exactly one release commit.
@@ -82,6 +91,8 @@ For a new release, `publish` validates that:
 - the version is a valid SemVer successor of its parent;
 - the bump is at least what commit analysis requires;
 - the changelog contains the frozen section for that version;
+- every version file except a [badge](/reference/version-files/#badge) carries that version,
+  including those the flake does not read;
 - the previous release is complete;
 - the candidate's tag is missing rather than conflicting.
 

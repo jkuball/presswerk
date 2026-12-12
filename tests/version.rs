@@ -48,7 +48,7 @@ fn preserves_crlf_around_a_toml_version() {
 }
 
 #[test]
-fn writes_only_the_named_cargo_lock_package() {
+fn reads_and_writes_only_the_local_cargo_lock_package() {
     let writer = CargoLockVersionFile {
         path: "Cargo.lock".into(),
         cargo_lock: "example".into(),
@@ -56,15 +56,13 @@ fn writes_only_the_named_cargo_lock_package() {
     let contents = r#"version = 4
 
 [[package]]
-name = "dependency"
+name = "example"
 version = "9.9.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
 
 [[package]]
 name = "example"
 version = "1.2.3"
-dependencies = [
- "dependency",
-]
 "#;
 
     let written = writer
@@ -75,8 +73,54 @@ dependencies = [
         writer.read_version(&written).unwrap(),
         Version::new(2, 0, 0)
     );
-    assert!(written.contains("name = \"dependency\"\nversion = \"9.9.9\""));
-    assert!(written.contains("name = \"example\"\nversion = \"2.0.0\""));
+    assert_eq!(written, contents.replace("1.2.3", "2.0.0"));
+}
+
+#[test]
+fn cargo_lock_writers_refuse_a_bump_that_may_invalidate_dependency_references() {
+    let contents = r#"version = 4
+
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = ["itoa 0.1.0", "itoa 1.0.19"]
+
+[[package]]
+name = "itoa"
+version = "0.1.0"
+
+[[package]]
+name = "itoa"
+version = "1.0.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+"#;
+    let crate_writer = CargoLockVersionFile {
+        path: "Cargo.lock".into(),
+        cargo_lock: "itoa".into(),
+    };
+    let workspace_writer = CargoWorkspaceLock {
+        path: "Cargo.lock".into(),
+        packages: vec!["app".into(), "itoa".into()],
+    };
+    for writer in [&crate_writer as &dyn VersionFileWriter, &workspace_writer] {
+        let error = writer
+            .write_version(contents, &Version::new(0, 2, 0))
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "cannot change itoa to 0.2.0 in Cargo.lock: dependency references to itoa may need updating because an external package has the same name"
+        );
+        assert_eq!(
+            writer.read_version(contents).unwrap(),
+            Version::new(0, 1, 0)
+        );
+        assert_eq!(
+            writer
+                .write_version(contents, &Version::new(0, 1, 0))
+                .unwrap(),
+            contents
+        );
+    }
 }
 
 #[test]
@@ -120,7 +164,7 @@ version = "2.0.0"
             .read_version(contents)
             .unwrap_err()
             .to_string()
-            .contains("more than one package")
+            .contains("more than one local package")
     );
 }
 

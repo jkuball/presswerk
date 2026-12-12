@@ -1,5 +1,5 @@
 use crate::analysis::{Analysis, Analyzer, CommitRange, GitCliffAnalyzer};
-use crate::changelog::{ChangelogHeading, read_version_section};
+use crate::changelog::{ChangelogError, ChangelogHeading, read_version_section};
 use crate::classification::{CommitClassification, classify_commit};
 use crate::declaration::{DeclarationError, ReleaseDeclaration, UNSTABLE_SCHEMA_VERSION};
 use crate::evaluation::{EvaluationError, evaluate_release_declaration};
@@ -1327,6 +1327,9 @@ fn validate_candidate(
             repository_path.display()
         ))
     })?;
+    let tree = release_tree(&repository, commit)?;
+    crate::preparation::ensure_version_files_match(&repository, &tree, declaration)
+        .map_err(|error| PublicationError::new(format!("{error:#}")))?;
     let final_base = final_base(&repository, commit, declaration)?;
     let range = final_base
         .as_ref()
@@ -1555,12 +1558,47 @@ where
         RemoteState::Matching => return Ok(Some(UntaggedRelease::Published(pending))),
         RemoteState::Conflicting(message) => return Err(PublicationError::new(message)),
     }
+    let tree = release_tree(&repository, pending)?;
+    let path = &pending_declaration.changelog.path;
+    let changelog = crate::preparation::read_optional_text(&repository, &tree, path)
+        .map_err(|error| PublicationError::new(format!("{error:#}")))?;
+    pending_declaration
+        .changelog
+        .heading()
+        .and_then(|heading| {
+            read_version_section(
+                changelog.as_deref().unwrap_or_default(),
+                &heading,
+                previous_version,
+            )
+        })
+        .map_err(|error| {
+            let reason = match error {
+                ChangelogError::MissingVersion(version) => {
+                    format!("{path} has no changelog section for version {version}")
+                }
+                other => format!("{path}: {other}"),
+            };
+            PublicationError::new(format!(
+                "invalid release commit {previous_tag} at {}: {reason}; revert the release commit",
+                short_oid(pending)
+            ))
+        })?;
     Ok(Some(UntaggedRelease::Pending(VerifiedPredecessor {
         version: previous_version.clone(),
         tag: previous_tag,
         commit: pending,
         pending: true,
     })))
+}
+
+fn release_tree(repository: &Repository, commit: Oid) -> Result<git2::Tree<'_>, PublicationError> {
+    repository
+        .find_commit(commit)
+        .and_then(|commit| commit.tree())
+        .map_err(|error| {
+            PublicationError::new(format!("could not read release tree at {commit}: {error}"))
+        })
 }
 
 pub(crate) fn short_oid(commit: Oid) -> String {

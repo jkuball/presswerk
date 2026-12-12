@@ -361,19 +361,7 @@ pub fn build_release_plan_with_pre(
     let tree = commit.tree().context("could not read candidate tree")?;
     let declaration = evaluated.declaration;
 
-    if declaration.version_files.is_empty() {
-        bail!("release declaration must contain at least one version file");
-    }
-    let source_tree = GitSourceTree {
-        repository: &repository,
-        tree: &tree,
-    };
-    let writers = declaration
-        .version_files
-        .iter()
-        .map(|file| file.writer(&source_tree))
-        .collect::<Result<Vec<_>, _>>()?;
-    ensure_version_files_match(&repository, &tree, &writers, &declaration.version)?;
+    let writers = ensure_version_files_match(&repository, &tree, &declaration)?;
 
     ensure_no_higher_reachable_release(&repository, evaluated.commit, &declaration)?;
     let previous_release =
@@ -497,6 +485,7 @@ pub fn build_release_plan_with_pre(
         )?;
         release_files.push(ReleaseFile::new(&declaration.changelog.path, changelog));
     }
+    drop(writers);
 
     let next_tag = next_version
         .as_ref()
@@ -977,19 +966,28 @@ fn is_ancestor(repository: &Repository, ancestor: Oid, target: Oid) -> Result<bo
     Ok(ancestor == target || repository.graph_descendant_of(target, ancestor)?)
 }
 
-fn ensure_version_files_match(
+pub(crate) fn ensure_version_files_match<'a>(
     repository: &Repository,
     tree: &git2::Tree<'_>,
-    version_files: &[Box<dyn VersionFileWriter + '_>],
-    expected: &Version,
-) -> Result<()> {
-    let actual = read_version(repository, tree, version_files)?;
+    declaration: &'a ReleaseDeclaration,
+) -> Result<Vec<Box<dyn VersionFileWriter + 'a>>> {
+    if declaration.version_files.is_empty() {
+        bail!("release declaration must contain at least one version file");
+    }
+    let source_tree = GitSourceTree { repository, tree };
+    let writers = declaration
+        .version_files
+        .iter()
+        .map(|file| file.writer(&source_tree))
+        .collect::<Result<Vec<_>, _>>()?;
+    let actual = read_version(repository, tree, &writers)?;
+    let expected = &declaration.version;
     if actual != *expected {
         bail!(
             "release declaration contains version {expected}, but version files contain {actual}"
         );
     }
-    Ok(())
+    Ok(writers)
 }
 
 fn read_version(

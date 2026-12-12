@@ -105,8 +105,8 @@ Create `flake.nix`. Replace `YOUR-OWNER/YOUR-REPO` with the repository you creat
 }
 ```
 
-`mkRelease` reads the version from `Cargo.toml`, updates that file and the matching `Cargo.lock`
-package during preparation, analyzes Gitmoji commits with the default catalog (declare
+`mkRelease` reads the version from `Cargo.toml` and the matching `Cargo.lock` package, updates
+both during preparation, analyzes Gitmoji commits with the default catalog (declare
 `analyzer.conventional.enable = true;` instead for [Conventional Commits](/reference/analyzers/conventional-commits/)),
 writes `CHANGELOG.md`, and configures
 the default `GITHUB_TOKEN` secret for publication. The package takes its version from the release
