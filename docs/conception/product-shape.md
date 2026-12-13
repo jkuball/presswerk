@@ -246,9 +246,13 @@ presswerk publish
 
 ## flake-parts integration
 
-Because `mkRelease` already uses the Nix module system, a future flake-parts integration does
-not need a separate release option schema. If one is useful, it is a thin adapter around the
-same release modules, primarily for composing flake-level and per-system values.
+Because `mkRelease` already uses the Nix module system, the flake-parts module
+(`flakeModules.default`) has no separate release option schema. It is a thin adapter around the
+same release modules: each profile under the top-level option `presswerk.<profile>` is evaluated
+with them, any number of flake-parts modules can contribute to it, and other modules read it
+through `config`. `sourceRoot` defaults to the flake's source.
 
-The adapter must produce the same plain declaration as `lib.mkRelease` and must not contain
-behavior unavailable to ordinary flakes.
+The adapter produces the same plain declaration as `lib.mkRelease`, at `presswerk.<profile>`, and
+contains no behavior unavailable to ordinary flakes. It has no per-system option, and the release
+modules get no flake-parts arguments; packages are referenced through the flake's outputs, such
+as `self.packages.<system>.<name>`.

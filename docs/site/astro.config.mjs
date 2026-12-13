@@ -95,6 +95,7 @@ export default defineConfig({
           label: 'More',
           items: [
             { label: 'Recovery', slug: 'guide/recovery' },
+            { slug: 'guide/flake-parts' },
             { slug: 'reference/declaration-schema' },
             { slug: 'badges' },
             { slug: 'agents' },
