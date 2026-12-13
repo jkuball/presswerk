@@ -1,9 +1,16 @@
 # Changelog
 
-## [Unreleased]
+## [0.30.1] - 2026-12-13
 
 - 🐛 `prepare --impure` and `publish --impure` now accept every profile name the declaration
   accepts, such as `qa.preview`.
+
+<details>
+<summary>Commits (1)</summary>
+
+- 🐛 Accept every profile name the declaration accepts
+
+</details>
 
 ## [0.30.0] - 2026-12-13
 
