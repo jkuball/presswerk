@@ -1,9 +1,19 @@
 # Changelog
 
-## [Unreleased]
+## [0.30.0] - 2026-12-13
 
 - ✨ A flake-parts module, `flakeModules.default`, declares release profiles under
   `presswerk.<profile>`, merged from any number of modules, as an alternative to `lib.mkRelease`.
+
+<details>
+<summary>Commits (4)</summary>
+
+- ✨ Add a flake-parts module
+- 📝 (docs): Document the flake-parts module
+- 📝 (docs): Name issues: read among the token permissions of a pull request comment
+- ♻️ Share the evaluation and rendering of mkRelease
+
+</details>
 
 ## [0.29.0] - 2026-12-12
 
