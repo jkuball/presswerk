@@ -1,8 +1,6 @@
-{ config, self, ... }:
 {
   # Presswerk releases itself with the module and CLI of the commit being released.
-  flake.presswerk.default = config.flake.lib.mkRelease {
-    sourceRoot = self.outPath;
+  presswerk.default = {
     versionFiles.cargo.presswerk = { };
     # The README badge follows the viewer's colour scheme; the docs show the variant for their theme.
     versionFiles.badge = {

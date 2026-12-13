@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- ✨ A flake-parts module, `flakeModules.default`, declares release profiles under
+  `presswerk.<profile>`, merged from any number of modules, as an alternative to `lib.mkRelease`.
+
 ## [0.29.0] - 2026-12-12
 
 - ✨ A `github-comment` publisher writes one comment on a GitHub issue or pull request, such as a

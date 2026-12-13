@@ -25,8 +25,6 @@ relevant document and remove it from this list.
 
 - exact internal contract by which a release module contributes normalized plain declaration
   data;
-- whether a thin flake-parts adapter remains useful for composing per-system values;
-- per-system handling (the output is `presswerk.default`; other names are not supported yet);
 - exact analyzer options for conventions and backends;
 - which Nix daemon versions the embedded Nix libraries must support, and whether the CLI is
   distributed outside Nix.

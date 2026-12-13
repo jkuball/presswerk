@@ -199,12 +199,24 @@ other flakes.
   [press is not](product-shape.md#the-press-is-not-part-of-the-master): only declaration
   authoring and normalization are frozen with the commit, not publishing.
 
-## C. Possible flake-parts adapter
+## C. flake-parts module
 
-A future flake-parts integration may provide a thin adapter for composing flake-level and
-per-system values. It reuses the same release modules and produces the same standardized plain
-data as `lib.mkRelease`; it does not define a separate option schema. Whether that adapter is
-useful remains open and it is not part of the first milestone.
+The flake-parts module declares the same release modules under `presswerk.<profile>`, where
+several flake-parts modules can contribute to one profile, and produces the same standardized
+plain data as `lib.mkRelease`; it does not define a separate option schema (see
+[product shape](product-shape.md#flake-parts-integration)).
+
+```nix
+{ inputs, ... }: {
+  imports = [ inputs.presswerk.flakeModules.default ];
+
+  presswerk.default = {
+    versionFiles.cargo.presswerk = { };
+    publishers.github-release.default.repository = "jkuball/presswerk";
+    analyzer.gitmoji.enable = true;
+  };
+}
+```
 
 ## Publishers: implementation, then name
 

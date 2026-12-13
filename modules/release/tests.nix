@@ -201,6 +201,18 @@ let
     };
     changelog.path = "docs/NEWS.md";
   };
+  # A flake that declares its release with the flake-parts module, with the fixtures as its source.
+  consumerFlake = modules: inputs.flake-parts.lib.mkFlake
+    { inputs.self.outPath = fixtureRoot; }
+    {
+      systems = [ ];
+      imports = [ self.flakeModules.default ] ++ modules;
+    };
+  consumerVersionFile.presswerk.default = {
+    versionFiles.cargo.example = exampleCargo;
+    analyzer.gitmoji.enable = true;
+  };
+  consumerPublisher.presswerk.default = publisher;
 in
 {
   flake.tests.release-declaration = {
@@ -2293,6 +2305,69 @@ in
           publishers = { cargo = [ ]; github-comment = [ ]; github-release = [ ]; npm = [ ]; oci-helm = [ ]; oci-image = [ "app" ]; python = [ ]; };
         };
         main = { impure = true; tags = [ ]; };
+      };
+    };
+
+    "test flake-parts module renders like mkRelease from several modules" = {
+      expr = (consumerFlake [ consumerVersionFile consumerPublisher ]).presswerk.default;
+      expected = mkBareRelease {
+        sourceRoot = fixtureRoot;
+        imports = [ consumerVersionFile.presswerk.default publisher ];
+      };
+    };
+
+    "test flake-parts module defaults sourceRoot to the flake source" = {
+      expr = (consumerFlake [ consumerVersionFile consumerPublisher ]).presswerk.default.version;
+      expected = "1.2.3";
+    };
+
+    "test flake-parts module exposes the evaluated profile to other modules" = {
+      expr = (consumerFlake [
+        consumerVersionFile
+        consumerPublisher
+        ({ config, ... }: { flake.releaseVersion = config.presswerk.default.version; })
+      ]).releaseVersion;
+      expected = "1.2.3";
+    };
+
+    "test flake-parts module imported twice is deduplicated" = {
+      expr = (consumerFlake [
+        { imports = [ self.flakeModules.default ]; }
+        consumerVersionFile
+        consumerPublisher
+      ]).presswerk.default.version;
+      expected = "1.2.3";
+    };
+
+    "test flake-parts module of another revision conflicts instead of being deduplicated" = {
+      # The same sources under another store path stand for the module of another revision.
+      expr = (consumerFlake [
+        (import "${builtins.path { path = ./.; name = "another-presswerk-revision"; }}/flake-module.nix" {
+          inherit config lib self;
+        }).flake.modules.flake.presswerk
+        consumerVersionFile
+        consumerPublisher
+      ]).presswerk.default.version;
+      expectedError.msg = "another-presswerk-revision/flake-module.nix' is already declared in";
+    };
+
+    "test flake-parts module renders every profile" = {
+      expr = lib.mapAttrs (_profile: declaration: declaration.impure or false)
+        (consumerFlake [
+          consumerVersionFile
+          consumerPublisher
+          {
+            presswerk.snapshot = {
+              imports = [ consumerVersionFile.presswerk.default publisher ];
+              impure = true;
+            };
+          }
+          { flake.presswerk.legacy = defaults; }
+        ]).presswerk;
+      expected = {
+        default = false;
+        snapshot = true;
+        legacy = false;
       };
     };
 

@@ -92,14 +92,14 @@ Potential later issues include:
 - local release preparation, richer recovery, and manual republishing from tags;
 - private Nix inputs, artifact string contexts, substitution-only publication, and
   import-from-derivation behavior;
-- a flake-parts consumer module, a public extension mechanism, and additional publishers;
+- a public extension mechanism and additional publishers;
 - preparation branches, protected-branch workflows, maintenance lines, and pre-releases;
 - configurable release conditions such as weekends only or at most once a day, combined with a
   scheduled CI workflow instead of an on-push workflow;
 - observability, adoption documentation, a flake template, and an
   [agent skill](product-shape.md#agent-skill);
 - option documentation and a [NuschtOS search](https://github.com/NuschtOS/search) page for the
-  future flake-parts module.
+  flake-parts module.
 
 The first working workflow should also be documented, including its recovery steps.
 
