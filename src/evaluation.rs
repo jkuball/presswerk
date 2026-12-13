@@ -142,8 +142,9 @@ fn evaluate_pinned_flake(
     purity: &Purity,
 ) -> Result<ReleaseDeclaration, EvaluationError> {
     let reference = serde_json::to_string(reference).expect("flake reference is a JSON string");
-    // A quoted attribute, so a profile name cannot change the expression.
-    let attribute = serde_json::to_string(profile).expect("profile name is a JSON string");
+    // A Nix string literal, so any profile name, even an empty one or one with `${`, selects an
+    // attribute and cannot change the expression.
+    let attribute = nix_string(profile);
     // A virtual lock update omits sourceInfo.rev, so return it beside the declaration.
     let expression = format!(
         "let flake = builtins.getFlake {reference}; in {{ declaration = flake.presswerk.{attribute} or null; revision = flake.sourceInfo.rev or null; }}"
@@ -245,7 +246,8 @@ impl fmt::Display for EvaluationError {
             ),
             Self::MissingProfile { commit, profile } => write!(
                 formatter,
-                "commit {commit} has no Presswerk profile {profile:?} (flake output `presswerk.{profile}`)"
+                "commit {commit} has no Presswerk profile {profile:?} (flake output `presswerk.{}`)",
+                nix_attribute(profile)
             ),
             Self::MissingLockFile(commit) => {
                 write!(formatter, "commit {commit} does not contain flake.lock")
@@ -272,5 +274,60 @@ impl Error for EvaluationError {
             Self::Declaration(error) => Some(error),
             _ => None,
         }
+    }
+}
+
+/// `name` as a Nix attribute name: bare if it is an identifier, otherwise quoted.
+fn nix_attribute(name: &str) -> String {
+    let mut bytes = name.bytes();
+    let identifier = bytes
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'\'' | b'-'));
+    if identifier {
+        name.to_owned()
+    } else {
+        nix_string(name)
+    }
+}
+
+/// `text` as a Nix string literal.
+fn nix_string(text: &str) -> String {
+    let mut literal = String::with_capacity(text.len() + 2);
+    literal.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => literal.push_str("\\\""),
+            '\\' => literal.push_str("\\\\"),
+            '$' => literal.push_str("\\$"),
+            '\n' => literal.push_str("\\n"),
+            '\r' => literal.push_str("\\r"),
+            '\t' => literal.push_str("\\t"),
+            other => literal.push(other),
+        }
+    }
+    literal.push('"');
+    literal
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{nix_attribute, nix_string};
+
+    #[test]
+    fn nix_string_escapes_what_nix_would_interpret() {
+        assert_eq!(nix_string(""), r#""""#);
+        assert_eq!(nix_string("qa.preview"), r#""qa.preview""#);
+        assert_eq!(nix_string(r#"a"b\c${d}"#), r#""a\"b\\c\${d}""#);
+        assert_eq!(nix_string("a\nb"), r#""a\nb""#);
+    }
+
+    #[test]
+    fn nix_attribute_quotes_only_what_is_no_identifier() {
+        assert_eq!(nix_attribute("main"), "main");
+        assert_eq!(nix_attribute("pr-preview_2"), "pr-preview_2");
+        assert_eq!(nix_attribute("qa.preview"), r#""qa.preview""#);
+        assert_eq!(nix_attribute("2nd"), r#""2nd""#);
+        assert_eq!(nix_attribute(""), r#""""#);
     }
 }

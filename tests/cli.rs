@@ -1324,6 +1324,19 @@ fn impure_repository(default_impure: bool) -> GitRepo {
           password.env = "REGISTRY_TOKEN";
         }};
       }};
+      # A profile name is any string; the CLI never restricts it.
+      presswerk."qa.preview" = base // {{
+        impure = true;
+        tag.format = "qa-{{version}}";
+        publishers."oci-image".image = {{
+          repository = "ghcr.io/owner/project";
+          platforms."linux/amd64" = "/nix/store/00000000000000000000000000000000-image.tar.gz";
+          tags = [];
+          aliases = [ "qa" ];
+          username.env = "REGISTRY_USERNAME";
+          password.env = "REGISTRY_TOKEN";
+        }};
+      }};
     }};
 }}
 "#
@@ -1414,7 +1427,20 @@ fn publish_impure_checks_everything_before_writing_anything() {
     );
     let stderr = publish(&["-p", "missing", "--version", "0.1.0-main.1"]);
     assert!(
-        stderr.contains("has no Presswerk profile \"missing\""),
+        stderr.contains("has no Presswerk profile \"missing\" (flake output `presswerk.missing`)"),
+        "{stderr}"
+    );
+    // Any profile name selects its flake output, and a missing one is named as it was given.
+    let stderr = publish(&["-p", "qa.preview"]);
+    assert!(stderr.contains("--version is required"), "{stderr}");
+    let stderr = publish(&["-p", "", "--version", "0.1.0-main.1"]);
+    assert!(
+        stderr.contains("has no Presswerk profile \"\" (flake output `presswerk.\"\"`)"),
+        "{stderr}"
+    );
+    let stderr = publish(&["-p", "${throw \"injected\"}", "--version", "0.1.0-main.1"]);
+    assert!(
+        stderr.contains("has no Presswerk profile \"${throw \\\"injected\\\"}\""),
         "{stderr}"
     );
     let stderr = publish(&[
