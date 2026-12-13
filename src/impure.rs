@@ -62,7 +62,6 @@ pub fn publish_impure(
     progress: &mut Progress<'_>,
 ) -> Result<PublishReport, PublicationError> {
     let repository_path = repository_path.as_ref();
-    validate_profile(&request.profile)?;
     let variables = parse_variables(&request.variables)?;
     let artifacts = parse_artifacts(&request.artifacts)?;
     let given_version = request
@@ -380,7 +379,6 @@ pub fn prepare_impure(
     version: &str,
 ) -> anyhow::Result<ImpurePreparation> {
     let repository_path = repository_path.as_ref();
-    validate_profile(profile)?;
     let version = Version::parse(version)
         .map_err(|error| anyhow::anyhow!("--version {version:?} is no SemVer version: {error}"))?;
     let evaluated = ReleaseDeclarationEvaluator::new()
@@ -544,17 +542,6 @@ fn open_repository(repository_path: &Path) -> Result<Repository, PublicationErro
             repository_path.display()
         ))
     })
-}
-
-/// A profile names a flake output, `presswerk.<profile>`.
-fn validate_profile(profile: &str) -> Result<(), PublicationError> {
-    if is_name(profile) {
-        Ok(())
-    } else {
-        Err(PublicationError::new(format!(
-            "profile {profile:?} must consist of letters, digits, `_`, and `-`"
-        )))
-    }
 }
 
 fn is_name(name: &str) -> bool {

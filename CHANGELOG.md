@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- 🐛 `prepare --impure` and `publish --impure` now accept every profile name the declaration
+  accepts, such as `qa.preview`.
+
 ## [0.30.0] - 2026-12-13
 
 - ✨ A flake-parts module, `flakeModules.default`, declares release profiles under
