@@ -333,8 +333,8 @@ only if this version is higher than its current target. So:
 - a slow `1.4.0` run finishing after `1.5.0` leaves `latest` alone;
 - a maintenance release `1.2.1` after `2.0.0` leaves `latest` alone.
 
-Where the destination decides itself, such as GitHub picking the latest release by SemVer,
-Presswerk leaves the decision to it. Aliases are written last and are best-effort: a failed
+GitHub's latest release follows the same rule: publishing a final release marks it latest unless
+the current latest release has a higher version. Aliases are written last and are best-effort: a failed
 alias update is a warning, not a failed release, and the next attempt repairs it. Between two
 runs reading the alias at the same moment, the lower version can win; the next run on the
 higher version corrects it. Which aliases a publisher supports depends on what its destination

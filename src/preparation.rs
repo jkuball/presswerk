@@ -269,6 +269,8 @@ fn plan_session(
         secrets,
         variables: Default::default(),
         impure: false,
+        // The plan only checks the publishers; it publishes nothing that could be marked latest.
+        tag: None,
     }
 }
 
