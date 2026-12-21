@@ -215,7 +215,7 @@ release.
 ### Release lines
 
 To release maintenance versions from branches such as `release/v1.2.x`, run the workflow on them
-too. [Release lines](../release-lines/#github-actions) shows the changes.
+too. [Release lines](../release-lines/#ci-on-release-lines) shows the changes.
 
 ## Recovery
 

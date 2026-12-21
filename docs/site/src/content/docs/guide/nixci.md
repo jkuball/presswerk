@@ -109,8 +109,7 @@ Declare the deploy job in `nix-ci.nix` at the repository root:
 ```
 
 `in-repo = true` runs the job in a checkout of the repository at the commit, which Presswerk needs
-to analyze history and create commits. `branches = ":default"` keeps releases on the default branch;
-for maintenance releases from other branches, see [release lines](../release-lines/#nixci).
+to analyze history and create commits. `branches = ":default"` keeps releases on the default branch.
 
 ## Secrets and keys
 
