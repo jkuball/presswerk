@@ -338,7 +338,19 @@ A release line can only be started where the contract holds: the tag must exist,
 version committed at the tagged commit must match it. The release declaration must exist on
 the line too. For releases made before Presswerk was adopted, the first commit on the line has
 to add the declaration. Arbitrarily old versions are therefore only maintainable if their tags
-and version files are clean. Pre-releases are made on main as well (see [pre-releases](#pre-releases)).
+and version files are clean.
+
+A line takes only versions below the lowest release tag above its committed version. Every such
+tag belongs to another line, because a higher reachable tag is refused anyway, so `plan` and
+`prepare` refuse a next version that reaches it: a feature on `release/v1.2.x` cannot become
+`1.3.0` once `v1.3.0` or `v1.3.0-rc.1` exists. A pre-release counts as the final version it leads
+to, so `1.3.0-rc.1` is refused as well. The rule needs no branch names and applies to main too:
+when a line started too early has released `1.2.1`, main cannot release `1.2.1` again until the
+line is merged into it. Only local tags count, so CI must fetch all of them, as it must for the
+previous release anyway.
+
+Pre-releases for the next version are made on main (see [pre-releases](#pre-releases)). A
+release line may make pre-releases of its own maintenance versions, such as `1.2.1-rc.1`.
 
 ## Pre-releases
 
