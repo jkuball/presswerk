@@ -1235,6 +1235,60 @@ fn plan_prepare_and_publish_use_the_declared_tag_remote() {
 }
 
 #[test]
+fn plans_prepares_and_publishes_a_maintenance_release_on_a_release_line() {
+    let flake = tag_only_flake().replace(
+        "gitmoji.catalog.sparkles = {",
+        r#"gitmoji.catalog.bug = {
+          emoji = "🐛";
+          description = "Fix a bug.";
+          semver = "patch";
+        };
+        gitmoji.catalog.sparkles = {"#,
+    );
+    let (repository, first, _remote) = pending_repository_with(&flake);
+    success(&presswerk_in(repository.path(), &["publish"]));
+    repository.write("export", "implemented\n");
+    repository.commit("✨ Add export");
+    success(&presswerk_in(repository.path(), &["prepare"]));
+    success(&presswerk_in(repository.path(), &["publish"]));
+    let tags = repository.git(["ls-remote", "--tags", "origin"]);
+    assert!(tags.contains("refs/tags/v0.2.0^{}"), "{tags}");
+
+    repository.git(["switch", "--quiet", "--create", "release/v0.1.x", "v0.1.0"]);
+    repository.write("path", "checked\n");
+    repository.commit("🐛 Refuse path traversal");
+    let plan = success(&presswerk_in(repository.path(), &["plan"]));
+    assert!(
+        plan.contains(&format!("previous release   v0.1.0 ({first})\n")),
+        "{plan}"
+    );
+    assert!(plan.contains("next version       0.1.1\n"), "{plan}");
+    success(&presswerk_in(repository.path(), &["prepare"]));
+    let maintenance = repository.head();
+    success(&presswerk_in(repository.path(), &["publish"]));
+    assert!(
+        repository
+            .git(["ls-remote", "--tags", "origin"])
+            .contains(&format!("{maintenance}\trefs/tags/v0.1.1^{{}}"))
+    );
+
+    // A feature would make 0.2.0, which main has released.
+    repository.write("import", "implemented\n");
+    let head = repository.commit("✨ Add import");
+    for command in ["plan", "prepare"] {
+        let stderr = failure(&presswerk_in(repository.path(), &[command]));
+        assert!(
+            stderr.contains(&format!(
+                "next version 0.2.0 reaches release tag v0.2.0 of another line, which is not reachable from {}",
+                &head[..7]
+            )),
+            "{command}: {stderr}"
+        );
+    }
+    assert_eq!(repository.head(), head);
+}
+
+#[test]
 fn prepare_refuses_a_pending_base_before_computing_the_next_release() {
     let (repository, pending, _remote) = pending_repository();
     let changelog = std::fs::read_to_string(repository.path().join("CHANGELOG.md")).unwrap();

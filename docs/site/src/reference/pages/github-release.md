@@ -65,6 +65,17 @@ An existing release is never edited; at most a draft is published. So a retry of
 completes missing state and keeps everything that already matches. After publishing, Presswerk
 reads every release back and fails unless it is published.
 
+## Latest release
+
+A new final release becomes the repository's latest release unless the latest release has a higher
+version. So a maintenance release such as `1.2.7` from a [release line](/guide/release-lines/)
+leaves `2.0.0` as the latest release. A latest release whose tag does not match
+[`tag.format`](/reference/options/#tag.format), such as one of another project in the same
+repository, does not count. GitHub never marks a pre-release as latest.
+
+Presswerk decides this only when it publishes the draft. It does not check the mark later, so
+choosing another latest release by hand leaves the release complete.
+
 ## Ordering
 
 A GitHub Release runs after every publisher by default, except other GitHub Releases and

@@ -112,6 +112,7 @@ impl GithubRelease {
         )
         .with_body(&self.declaration.body)
         .with_changelog(&ctx.session.changelog)
+        .with_tag_format(ctx.session.tag.clone())
         .with_assets(assets);
         Ok(self.runner.get_or_init(|| runner))
     }
@@ -324,6 +325,29 @@ impl GithubClient {
         }
     }
 
+    /// The tag of the release GitHub marks as latest, or `None` if there is none.
+    fn latest_release_tag(&self, repository: &str) -> Result<Option<String>, PublicationError> {
+        self.validate_repository(repository)?;
+        let url = self.endpoint(repository, &["releases", "latest"])?;
+        match self.request("GET", &url).call() {
+            Ok(response) => response
+                .into_json::<LatestRelease>()
+                .map(|latest| Some(latest.tag_name))
+                .map_err(|error| {
+                    PublicationError::new(format!(
+                        "could not decode the latest GitHub Release of {repository}: {error}"
+                    ))
+                }),
+            Err(ureq::Error::Status(404, _)) => Ok(None),
+            Err(ureq::Error::Status(status, _)) => Err(PublicationError::new(format!(
+                "could not inspect the latest GitHub Release of {repository} (HTTP {status})"
+            ))),
+            Err(ureq::Error::Transport(error)) => Err(PublicationError::new(format!(
+                "could not inspect the latest GitHub Release of {repository}: {error}"
+            ))),
+        }
+    }
+
     fn draft_release(
         &self,
         repository: &str,
@@ -435,12 +459,13 @@ impl GithubClient {
         repository: &str,
         release: &Release,
         id: u64,
+        make_latest: MakeLatest,
     ) -> Result<RemoteRelease, PublicationError> {
         let id = id.to_string();
         let url = self.endpoint(repository, &["releases", &id])?;
         match self
             .request("PATCH", &url)
-            .send_json(serde_json::json!({ "draft": false }))
+            .send_json(serde_json::json!({ "draft": false, "make_latest": make_latest.as_str() }))
         {
             Ok(response) => response.into_json().map_err(|error| {
                 PublicationError::new(format!(
@@ -580,6 +605,22 @@ impl LocalAsset {
     }
 }
 
+/// Whether publishing a draft marks it as the repository's latest release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MakeLatest {
+    Yes,
+    No,
+}
+
+impl MakeLatest {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Yes => "true",
+            Self::No => "false",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct GithubPublisher {
     client: GithubClient,
@@ -587,6 +628,7 @@ pub struct GithubPublisher {
     body: String,
     changelog: String,
     assets: Vec<LocalAsset>,
+    tag_format: Option<Tag>,
 }
 
 /// GitHub rejects release bodies longer than this many characters.
@@ -605,7 +647,36 @@ impl GithubPublisher {
             body: DEFAULT_GITHUB_RELEASE_BODY.into(),
             changelog: "CHANGELOG.md".into(),
             assets: Vec::new(),
+            tag_format: None,
         }
+    }
+
+    /// The release tag format, by which the publisher recognizes the latest release as one of
+    /// the project's. Without it, every final release becomes the latest release.
+    #[must_use]
+    pub fn with_tag_format(mut self, tag_format: Option<Tag>) -> Self {
+        self.tag_format = tag_format;
+        self
+    }
+
+    /// Whether the release becomes the repository's latest release. GitHub never marks a
+    /// pre-release as latest. A final release does not take the mark from a higher version, such
+    /// as `2.0.0` when `1.2.6` is a maintenance release of an older line. A latest release whose
+    /// tag the tag format does not parse is no release of this project, so it does not count.
+    fn make_latest(&self, release: &Release) -> Result<MakeLatest, PublicationError> {
+        if !release.version.pre.is_empty() {
+            return Ok(MakeLatest::No);
+        }
+        let Some(tag_format) = &self.tag_format else {
+            return Ok(MakeLatest::Yes);
+        };
+        let Some(latest) = self.client.latest_release_tag(&self.repository)? else {
+            return Ok(MakeLatest::Yes);
+        };
+        Ok(match tag_format.parse(&latest).ok().flatten() {
+            Some(version) if version > release.version => MakeLatest::No,
+            _ => MakeLatest::Yes,
+        })
     }
 
     #[must_use]
@@ -799,8 +870,9 @@ impl Publisher for GithubPublisher {
             steps.push(step);
         }
         if github_release.draft {
+            let make_latest = self.make_latest(release)?;
             self.client
-                .publish_draft(&self.repository, release, github_release.id)?;
+                .publish_draft(&self.repository, release, github_release.id, make_latest)?;
         }
 
         match self.checked_state(release)? {
@@ -851,6 +923,11 @@ struct RemoteAsset {
     /// The asset's content digest, such as `sha256:…`; GitHub reports it for uploaded assets.
     #[serde(default)]
     digest: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LatestRelease {
+    tag_name: String,
 }
 
 #[derive(Debug, Deserialize)]

@@ -51,6 +51,7 @@ export default defineConfig({
             { label: 'Walkthrough', slug: 'guide/walkthrough' },
             { label: 'Adopt an existing project', slug: 'guide/adoption' },
             { label: 'Impure publication', slug: 'guide/impure-publication' },
+            { label: 'Release lines', slug: 'guide/release-lines' },
             {
               label: 'CI integration',
               items: [

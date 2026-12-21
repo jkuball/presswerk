@@ -269,6 +269,8 @@ fn plan_session(
         secrets,
         variables: Default::default(),
         impure: false,
+        // The plan only checks the publishers; it publishes nothing that could be marked latest.
+        tag: None,
     }
 }
 
@@ -429,6 +431,9 @@ pub fn build_release_plan_with_pre(
             pre,
         )?
     };
+    if let Some(next_version) = &next_version {
+        ensure_below_other_lines(&repository, evaluated.commit, &declaration, next_version)?;
+    }
     // A pre-release lists the commits since the previous one; a final release the whole series.
     let analysis = match series {
         Some(series) if pre.is_none() => series,
@@ -941,6 +946,35 @@ fn ensure_no_higher_reachable_release(
                 declaration.version
             );
         }
+    }
+    Ok(())
+}
+
+/// Fails if `next_version` reaches the lowest release tag above the committed version. Every such
+/// tag belongs to another line, because [`ensure_no_higher_reachable_release`] has refused the
+/// reachable ones, so a line takes only versions below it: a feature on `release/v1.2.x` cannot
+/// become `1.3.0` once `v1.3.0` or `v1.3.0-rc.1` exists, and main cannot take `1.2.1` from a
+/// release line started too early. A pre-release counts as the final version it leads to, so
+/// `1.3.0-rc.1` reaches `v1.3.0` as well. Only local tags count.
+fn ensure_below_other_lines(
+    repository: &Repository,
+    target: Oid,
+    declaration: &ReleaseDeclaration,
+    next_version: &Version,
+) -> Result<()> {
+    let next_line = release_tags(repository, &declaration.tag)?
+        .into_iter()
+        .filter(|(_, version, _)| *version > declaration.version)
+        .min_by(|(_, left, _), (_, right, _)| left.cmp(right));
+    let mut final_target = next_version.clone();
+    final_target.pre = semver::Prerelease::EMPTY;
+    if let Some((name, version, _)) = next_line
+        && final_target >= version
+    {
+        bail!(
+            "next version {next_version} reaches release tag {name} of another line, which is not reachable from {}; this line takes only versions below {version}",
+            short_oid(target)
+        );
     }
     Ok(())
 }

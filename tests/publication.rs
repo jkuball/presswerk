@@ -5,7 +5,7 @@ mod support;
 use git2::Oid;
 use presswerk::analysis::{Analysis, Bump};
 use presswerk::changelog::ChangelogHeading;
-use presswerk::declaration::ReleaseDeclaration;
+use presswerk::declaration::{ReleaseDeclaration, Tag};
 use presswerk::publication::{
     ArtifactStep, ArtifactSteps, AssetStep, GitTagPublisher, PublicationError, PublishEvent,
     Publisher, PublisherNode, PublisherOutcome, PublisherState, PublisherStep, Release,
@@ -2716,6 +2716,130 @@ fn github_creates_a_draft_then_publishes_and_verifies_it() {
         .unwrap();
 
     server.join().unwrap();
+}
+
+/// Publishes `version` as a new GitHub Release with the tag format `v{version}`, against a server
+/// that answers the lookup of the latest release with `latest`, if one is given, and expects the
+/// draft to be published with `make_latest`, if one is given.
+fn publish_with_latest(
+    version: &str,
+    latest: Option<(u16, &'static str)>,
+    make_latest: Option<&'static str>,
+) -> Result<(), PublicationError> {
+    let tag = leak(format!("v{version}"));
+    let prerelease = version.contains('-');
+    let draft = leak(format!(
+        r#"{{"id":7,"draft":true,"prerelease":{prerelease},"body":"Frozen notes.\n"}}"#
+    ));
+    let published = leak(format!(
+        r#"{{"id":7,"draft":false,"prerelease":{prerelease},"body":"Frozen notes.\n"}}"#
+    ));
+    let tag_path = leak(format!("/repos/owner/project/releases/tags/{tag}"));
+    let mut requests = vec![
+        get("/repos/owner/project", 200, "{}"),
+        get(tag_path, 404, "{}"),
+        get(
+            "/repos/owner/project/releases?per_page=100&page=1",
+            200,
+            "[]",
+        ),
+        ExpectedRequest {
+            method: "POST",
+            path: "/repos/owner/project/releases",
+            status: 201,
+            response: draft,
+            body_contains: None,
+        },
+    ];
+    if let Some((status, response)) = latest {
+        requests.push(get("/repos/owner/project", 200, "{}"));
+        requests.push(get(
+            "/repos/owner/project/releases/latest",
+            status,
+            response,
+        ));
+    }
+    if let Some(make_latest) = make_latest {
+        requests.extend([
+            ExpectedRequest {
+                method: "PATCH",
+                path: "/repos/owner/project/releases/7",
+                status: 200,
+                response: published,
+                body_contains: Some(leak(format!(r#""make_latest":"{make_latest}""#))),
+            },
+            get("/repos/owner/project", 200, "{}"),
+            get(tag_path, 200, published),
+        ]);
+    }
+    let (url, server) = mock_github_api(requests);
+    let client = GithubClient::new(&url, "test-token").unwrap();
+    let publisher = GithubPublisher::new(client, "owner/project").with_tag_format(Some(Tag {
+        format: "v{version}".into(),
+        remote: "origin".into(),
+    }));
+    let result = publisher
+        .publish(
+            &Release {
+                commit: "0123456789012345678901234567890123456789".into(),
+                version: Version::parse(version).unwrap(),
+                tag: tag.into(),
+                notes: "Frozen notes.\n".into(),
+            },
+            &Context::detached(),
+        )
+        .map(|_| ());
+    server.join().unwrap();
+    result
+}
+
+#[test]
+fn github_leaves_the_latest_release_at_a_higher_version() {
+    publish_with_latest(
+        "1.2.1",
+        Some((200, r#"{"tag_name":"v2.0.0"}"#)),
+        Some("false"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn github_marks_a_release_latest_above_the_latest_release() {
+    publish_with_latest(
+        "2.0.1",
+        Some((200, r#"{"tag_name":"v2.0.0"}"#)),
+        Some("true"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn github_marks_a_release_latest_without_a_latest_release() {
+    publish_with_latest("1.2.1", Some((404, "{}")), Some("true")).unwrap();
+}
+
+#[test]
+fn github_marks_a_release_latest_above_a_release_of_another_tag_format() {
+    publish_with_latest(
+        "1.2.1",
+        Some((200, r#"{"tag_name":"tool-v9.0.0"}"#)),
+        Some("true"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn github_never_marks_a_pre_release_latest() {
+    publish_with_latest("1.3.0-rc.1", None, Some("false")).unwrap();
+}
+
+#[test]
+fn github_does_not_publish_a_draft_when_the_latest_release_is_unknown() {
+    let error = publish_with_latest("1.2.1", Some((500, "{}")), None).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "could not inspect the latest GitHub Release of owner/project (HTTP 500)"
+    );
 }
 
 #[test]

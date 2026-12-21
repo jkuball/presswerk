@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+- 🐛 `plan` and `prepare` now refuse a next version that reaches a release tag of another line.
+- 🐛 The GitHub Release publisher now leaves the latest release alone for a maintenance release of
+  an older line.
+
 ## [0.30.1] - 2026-12-13
 
 - 🐛 `prepare --impure` and `publish --impure` now accept every profile name the declaration

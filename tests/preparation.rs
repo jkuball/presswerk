@@ -1466,3 +1466,124 @@ fn continues_only_the_pre_releases_that_pre_prepares() {
         "{error}"
     );
 }
+
+/// A repository with `v1.2.0` released, later releases on its main branch, one per entry of
+/// `later`, and `release/v1.2.x` started at `v1.2.0` and checked out.
+fn release_line_1_2_x(later: &[&str]) -> GitRepo {
+    let repository = GitRepo::new();
+    write_version(&repository, "1.2.0");
+    repository.write(
+        "CHANGELOG.md",
+        "# Changelog\n\n## [1.2.0] - 2026-10-01\n\nEarlier release.\n",
+    );
+    repository.commit("🔖 Release v1.2.0");
+    repository.annotated_tag("v1.2.0");
+    for version in later {
+        repository.write("main", format!("towards {version}\n"));
+        repository.commit("💥 Change the configuration format");
+        write_version(&repository, version);
+        repository.commit(&format!("🔖 Release v{version}"));
+        repository.annotated_tag(&format!("v{version}"));
+    }
+    repository.git(["switch", "--quiet", "--create", "release/v1.2.x", "v1.2.0"]);
+    repository
+}
+
+fn reaches_another_line(error: &anyhow::Error, version: &str, tag: &str) {
+    let message = error.to_string();
+    assert!(
+        message.starts_with(&format!("next version {version} reaches release tag {tag}")),
+        "{message}"
+    );
+}
+
+#[test]
+fn prepares_a_maintenance_release_on_a_release_line() {
+    let repository = release_line_1_2_x(&["2.0.0"]);
+    repository.write("path", "checked\n");
+    repository.commit("🐛 Refuse path traversal");
+
+    let plan = plan_with_pre(&repository, "1.2.0", None).unwrap();
+    // The previous release is the one the line maintains, not the newer one on main.
+    assert_eq!(plan.previous_release.as_ref().unwrap().tag, "v1.2.0");
+    assert_eq!(subjects(&plan), ["🐛 Refuse path traversal"]);
+    assert_eq!(prepare_and_tag(&repository, &plan), "1.2.1");
+
+    repository.write("path", "checked twice\n");
+    repository.commit("🐛 Check symbolic links too");
+    let plan = plan_with_pre(&repository, "1.2.1", None).unwrap();
+    assert_eq!(plan.previous_release.as_ref().unwrap().tag, "v1.2.1");
+    assert_eq!(prepare_and_tag(&repository, &plan), "1.2.2");
+}
+
+#[test]
+fn a_release_line_refuses_a_version_that_reaches_the_next_line() {
+    let repository = release_line_1_2_x(&["1.3.0", "2.0.0"]);
+    repository.write("export", "implemented\n");
+    repository.commit("✨ Add export");
+    let error = plan_with_pre(&repository, "1.2.0", None).unwrap_err();
+    reaches_another_line(&error, "1.3.0", "v1.3.0");
+
+    // A pre-release of that version reaches it too.
+    let error = plan_with_pre(&repository, "1.2.0", Some(PreReleaseIdentifier::Rc)).unwrap_err();
+    reaches_another_line(&error, "1.3.0-rc.1", "v1.3.0");
+}
+
+#[test]
+fn a_release_line_refuses_a_version_above_a_pre_release_of_the_next_line() {
+    let repository = release_line_1_2_x(&["1.3.0-rc.1"]);
+    repository.write("export", "implemented\n");
+    repository.commit("✨ Add export");
+    let error = plan_with_pre(&repository, "1.2.0", None).unwrap_err();
+    reaches_another_line(&error, "1.3.0", "v1.3.0-rc.1");
+}
+
+#[test]
+fn a_release_line_takes_versions_that_no_other_line_has_released() {
+    let repository = release_line_1_2_x(&["2.0.0"]);
+    repository.write("export", "implemented\n");
+    repository.commit("✨ Add export");
+    let plan = plan_with_pre(&repository, "1.2.0", None).unwrap();
+    assert_eq!(plan.next_version, Some(Version::new(1, 3, 0)));
+}
+
+#[test]
+fn a_release_line_prepares_pre_releases() {
+    let repository = release_line_1_2_x(&["2.0.0"]);
+    repository.write("path", "checked\n");
+    repository.commit("🐛 Refuse path traversal");
+    let plan = plan_with_pre(&repository, "1.2.0", Some(PreReleaseIdentifier::Rc)).unwrap();
+    assert_eq!(prepare_and_tag(&repository, &plan), "1.2.1-rc.1");
+
+    let plan = plan_with_pre(&repository, "1.2.1-rc.1", None).unwrap();
+    assert_eq!(plan.series_base.as_ref().unwrap().tag, "v1.2.0");
+    assert_eq!(prepare_and_tag(&repository, &plan), "1.2.1");
+}
+
+#[test]
+fn main_refuses_a_version_that_a_release_line_started_too_early_has_taken() {
+    let repository = release_line_1_2_x(&[]);
+    repository.write("path", "checked\n");
+    repository.commit("🐛 Check paths");
+    let plan = plan_with_pre(&repository, "1.2.0", None).unwrap();
+    assert_eq!(prepare_and_tag(&repository, &plan), "1.2.1");
+
+    repository.git(["switch", "--quiet", "-"]);
+    repository.write("cache", "fixed\n");
+    repository.commit("🐛 Fix the cache");
+    let error = plan_with_pre(&repository, "1.2.0", None).unwrap_err();
+    reaches_another_line(&error, "1.2.1", "v1.2.1");
+
+    // Merging the line into main makes its release the previous release of main.
+    repository.git([
+        "merge",
+        "--quiet",
+        "--no-ff",
+        "--message",
+        "🔀 Merge release/v1.2.x",
+        "release/v1.2.x",
+    ]);
+    let plan = plan_with_pre(&repository, "1.2.1", None).unwrap();
+    assert_eq!(plan.previous_release.as_ref().unwrap().tag, "v1.2.1");
+    assert_eq!(plan.next_version, Some(Version::new(1, 2, 2)));
+}

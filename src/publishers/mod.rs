@@ -314,6 +314,10 @@ pub struct Session {
     /// pre-release, still only forward.
     pub impure: bool,
     pub variables: BTreeMap<String, String>,
+    /// The release tag format, by which a publisher recognizes the project's other releases at
+    /// its destination, such as the GitHub Release that is marked latest. `None` when no release
+    /// declaration is at hand.
+    pub tag: Option<crate::declaration::Tag>,
 }
 
 /// What a publisher gets for one call: the session, its own address, and where to report.
@@ -336,6 +340,7 @@ impl Session {
             trusted_predecessor: None,
             impure: false,
             variables: BTreeMap::new(),
+            tag: Some(declaration.tag.clone()),
         }
     }
 }

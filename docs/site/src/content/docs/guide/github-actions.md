@@ -212,6 +212,11 @@ itself, and the run publishes it. The app only pushes release commits, so its ac
 Keep the dispatch trigger: dispatching a candidate is still the way to [recover](#recovery) a
 release.
 
+### Release lines
+
+To release maintenance versions from branches such as `release/v1.2.x`, run the workflow on them
+too. [Release lines](../release-lines/#ci-on-release-lines) shows the changes.
+
 ## Recovery
 
 The [recovery guide](../recovery/) describes what to do when a release fails. To check and publish a
