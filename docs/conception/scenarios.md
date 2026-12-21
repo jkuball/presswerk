@@ -218,6 +218,11 @@ next version       1.2.1  (patch, because of fix)
 ...
 ```
 
+A `feat` on the line would make `1.3.0` instead. If `v1.3.0` or a pre-release of it exists,
+that version belongs to main, so `plan` and `prepare` refuse it (see
+[release model](release-model.md#branches)). Publishing `1.2.1` leaves `latest` markers, such as
+GitHub's latest release, at `2.0.0`.
+
 ## 7. Release commit fails CI
 
 The release commit is built and tested like any other commit, and the version may be used by
