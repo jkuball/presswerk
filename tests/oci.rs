@@ -472,6 +472,9 @@ struct RegistryState {
     blobs: HashMap<String, Vec<u8>>,
     manifests: HashMap<String, (String, Vec<u8>)>,
     tags: HashMap<String, String>,
+    /// How many reads of a tag still show its previous digest, or none, after it was written.
+    lags: HashMap<&'static str, usize>,
+    previous: HashMap<String, Option<String>>,
     writes: Vec<String>,
     faults: Vec<Fault>,
     uploads: usize,
@@ -566,6 +569,10 @@ impl MockRegistry {
 
     fn fault(&self, fault: Fault) {
         self.state.lock().unwrap().faults.push(fault);
+    }
+
+    fn lag(&self, tag: &'static str, reads: usize) {
+        self.state.lock().unwrap().lags.insert(tag, reads);
     }
 
     fn delay_uploads(&self) {
@@ -703,11 +710,14 @@ fn handle(mut stream: TcpStream, state: &Mutex<RegistryState>, realm: &str) {
                     respond(&mut stream, 500, &[], b"");
                     return;
                 }
-                let digest = state
-                    .tags
-                    .get(reference)
-                    .cloned()
-                    .unwrap_or_else(|| reference.to_owned());
+                let shown = match (state.previous.get(reference), state.lags.get_mut(reference)) {
+                    (Some(previous), Some(reads)) if *reads > 0 => {
+                        *reads -= 1;
+                        previous.as_ref()
+                    }
+                    _ => state.tags.get(reference),
+                };
+                let digest = shown.cloned().unwrap_or_else(|| reference.to_owned());
                 match state.manifests.get(&digest) {
                     Some((media_type, bytes)) => {
                         let headers = [
@@ -784,7 +794,8 @@ fn handle(mut stream: TcpStream, state: &Mutex<RegistryState>, realm: &str) {
                     .manifests
                     .insert(digest.clone(), (headers["content-type"].clone(), body));
                 if !reference.starts_with("sha256:") {
-                    state.tags.insert(reference.into(), digest.clone());
+                    let previous = state.tags.insert(reference.into(), digest.clone());
+                    state.previous.insert(reference.into(), previous);
                 }
                 if let Some(Fault::LoseResponse(target)) = fault
                     && target == reference
@@ -1865,6 +1876,58 @@ fn a_failed_alias_is_a_warning_that_a_rerun_repairs() {
     assert_eq!(
         rerun.state(&release, &Context::detached()).unwrap(),
         PublisherState::Published
+    );
+}
+
+#[test]
+fn tags_and_aliases_the_registry_shows_late_are_published() {
+    let registry = MockRegistry::start();
+    let images = Images::new("hello");
+    let publisher = || {
+        registry
+            .publisher(
+                images.platforms(),
+                &["{version}", "v{version}"],
+                &["latest"],
+            )
+            .with_verify_delays(vec![Duration::ZERO; 2])
+    };
+    // At first nothing is under `latest`, then the release before.
+    for (version, tag) in [("1.0.0", "v1.0.0"), ("1.1.0", "v1.1.0")] {
+        registry.lag(tag, 2);
+        registry.lag("latest", 2);
+        let steps = publisher()
+            .publish(&release(version), &Context::detached())
+            .unwrap();
+        let steps: Vec<_> = steps.into_iter().skip(2).map(|step| step.step).collect();
+        assert_eq!(steps, vec![AssetStep::Uploaded; 3], "{version}");
+        assert_eq!(registry.tag("latest"), registry.tag(version));
+    }
+}
+
+#[test]
+fn a_tag_the_registry_never_shows_fails_and_an_alias_is_a_warning() {
+    let registry = MockRegistry::start();
+    let images = Images::new("hello");
+    let publish = |version| {
+        registry
+            .publisher(images.platforms(), &["{version}"], &["latest"])
+            .with_verify_delays(vec![Duration::ZERO; 2])
+            .publish(&release(version), &Context::detached())
+    };
+
+    registry.lag("latest", usize::MAX);
+    let steps = publish("1.0.0").unwrap();
+    assert_eq!(steps[2].step, AssetStep::Uploaded);
+    assert_eq!(
+        steps.last().unwrap().step,
+        AssetStep::Warning("the registry did not keep the alias".into())
+    );
+
+    registry.lag("1.1.0", usize::MAX);
+    assert_eq!(
+        publish("1.1.0").unwrap_err().to_string(),
+        format!("{} was not published: Missing", registry.repository())
     );
 }
 

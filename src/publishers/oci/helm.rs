@@ -10,6 +10,7 @@ use crate::publishers::oci::{
     VERSION_ANNOTATION, sha256_digest, sha256_digest_reader,
 };
 use crate::publishers::shared::secrets::Credential;
+use crate::publishers::shared::verify::{VERIFY_DELAYS, read_after_write};
 use crate::publishers::{
     Completeness, Context, Description, Labels, Publisher, PublisherType, shared,
 };
@@ -22,6 +23,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 pub const CONFIG_MEDIA_TYPE: &str = "application/vnd.cncf.helm.config.v1+json";
 pub const CHART_LAYER_MEDIA_TYPE: &str = "application/vnd.cncf.helm.chart.content.v1.tar+gzip";
@@ -444,6 +446,7 @@ pub struct OciHelmPublisher {
     registry: RegistryClient,
     repository: String,
     chart: ChartPackage,
+    verify_delays: Vec<Duration>,
 }
 
 impl OciHelmPublisher {
@@ -457,7 +460,15 @@ impl OciHelmPublisher {
             registry,
             repository: repository.into(),
             chart: ChartPackage::open(chart_path, repository, release_version)?,
+            verify_delays: VERIFY_DELAYS.to_vec(),
         })
+    }
+
+    /// How long to wait, one delay after another, for the registry to show a pushed chart.
+    #[must_use]
+    pub fn with_verify_delays(mut self, delays: Vec<Duration>) -> Self {
+        self.verify_delays = delays;
+        self
     }
 
     fn reference(&self, release: &Release) -> String {
@@ -581,7 +592,11 @@ impl OciHelmPublisher {
                 &digest,
             )?;
         }
-        if self.is_missing(release)? {
+        if read_after_write(
+            &self.verify_delays,
+            || self.is_missing(release),
+            |missing| *missing,
+        )? {
             return Err(PublicationError::new(format!(
                 "{} was not published",
                 self.reference(release)
@@ -642,6 +657,8 @@ mod tests {
         references: HashMap<String, String>,
         writes: Vec<String>,
         inspection_fails: bool,
+        /// How many reads of a tag still miss it after it was written.
+        lag: usize,
     }
 
     struct MockRegistry {
@@ -725,6 +742,11 @@ mod tests {
                 state.references.insert(reference.into(), digest.clone());
                 state.writes.push(format!("manifest {reference}"));
                 return response(&mut stream, 201, &[("Docker-Content-Digest", &digest)], &[]);
+            }
+            if state.lag > 0 && state.references.contains_key(reference) && !reference.contains(':')
+            {
+                state.lag -= 1;
+                return response(&mut stream, 404, &[], &[]);
             }
             let digest = state.references.get(reference).cloned().or_else(|| {
                 state
@@ -850,6 +872,46 @@ mod tests {
             }]
         );
         assert_eq!(registry.state.lock().unwrap().writes, writes);
+    }
+
+    #[test]
+    fn a_chart_the_registry_shows_late_is_published() {
+        let directory = tempfile::tempdir().unwrap();
+        let chart = chart(directory.path(), "project", "1.2.3");
+        let registry = MockRegistry::start();
+        registry.state.lock().unwrap().lag = 2;
+        let release = release("1.2.3");
+        let publisher = registry
+            .publisher(&chart, &release.version)
+            .with_verify_delays(vec![Duration::ZERO; 2]);
+
+        let steps = publisher.publish(&release, &Context::detached()).unwrap();
+        assert_eq!(steps[0].step, AssetStep::Uploaded);
+        let state = registry.state.lock().unwrap();
+        let tag_writes = state
+            .writes
+            .iter()
+            .filter(|write| *write == "manifest 1.2.3");
+        assert_eq!(tag_writes.count(), 1, "the chart is not pushed again");
+    }
+
+    #[test]
+    fn a_chart_the_registry_never_shows_fails() {
+        let directory = tempfile::tempdir().unwrap();
+        let chart = chart(directory.path(), "project", "1.2.3");
+        let registry = MockRegistry::start();
+        registry.state.lock().unwrap().lag = usize::MAX;
+        let release = release("1.2.3");
+        let error = registry
+            .publisher(&chart, &release.version)
+            .with_verify_delays(vec![Duration::ZERO; 2])
+            .publish(&release, &Context::detached())
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error,
+            format!("{}:1.2.3 was not published", registry.repository)
+        );
     }
 
     struct FakeTagPublisher {

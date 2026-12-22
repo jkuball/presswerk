@@ -1,10 +1,12 @@
-//! What several publisher types share: decoding, secrets, digests, version templates, and aliases.
+//! What several publisher types share: decoding, secrets, digests, version templates, aliases, and
+//! the check after a write.
 
 pub mod alias;
 pub mod digest;
 pub mod github;
 pub mod secrets;
 pub mod template;
+pub mod verify;
 
 use crate::declaration::DeclarationError;
 use serde::de::DeserializeOwned;

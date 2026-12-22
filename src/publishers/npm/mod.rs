@@ -12,6 +12,7 @@ use crate::publication::{
 };
 use crate::publishers::shared::alias::{self, Position};
 use crate::publishers::shared::secrets::{Credential, Secrets};
+use crate::publishers::shared::verify::{VERIFY_DELAYS, read_after_write};
 use crate::publishers::{
     Completeness, Context, Description, EmbeddedVersion, Labels, Publisher, PublisherType,
     ReplacedArtifact, WarningLevel, shared, stored_file,
@@ -49,15 +50,6 @@ pub const UPLOAD_TAG: &str = "presswerk-upload";
 
 /// The npm documentation that states which dist-tags npm refuses.
 pub const DIST_TAG_RULE: &str = "https://docs.npmjs.com/cli/commands/npm-dist-tag#caveats";
-
-/// How long `publish` waits, one delay after another, for a registry to show a version it
-/// accepted, since some serve package documents from a cache.
-const VERIFY_DELAYS: [Duration; 4] = [
-    Duration::from_secs(1),
-    Duration::from_secs(2),
-    Duration::from_secs(4),
-    Duration::from_secs(8),
-];
 
 /// `publishers.npm.<name>`: a package tarball published to an npm registry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1508,19 +1500,19 @@ impl Publisher for NpmPublisher {
         }
 
         // Verify before the aliases move, so none points to a version the registry lost.
-        let mut delays = self.verify_delays.iter();
-        loop {
-            let state = self.checked_state(release)?;
-            match (&state, delays.next()) {
-                (PublisherState::Published | PublisherState::AliasesPending, _) => break,
-                (PublisherState::Missing, Some(delay)) => std::thread::sleep(*delay),
-                _ => {
-                    return Err(PublicationError::new(format!(
-                        "{} was not published: {state:?}",
-                        self.reference(&release.version)
-                    )));
-                }
-            }
+        let state = read_after_write(
+            &self.verify_delays,
+            || self.checked_state(release),
+            |state| *state == PublisherState::Missing,
+        )?;
+        if !matches!(
+            state,
+            PublisherState::Published | PublisherState::AliasesPending
+        ) {
+            return Err(PublicationError::new(format!(
+                "{} was not published: {state:?}",
+                self.reference(&release.version)
+            )));
         }
 
         if forward {
