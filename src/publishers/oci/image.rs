@@ -13,6 +13,7 @@ use crate::publication::{
 };
 use crate::publishers::shared::alias::Position;
 use crate::publishers::shared::secrets::Credential;
+use crate::publishers::shared::verify::{VERIFY_DELAYS, read_after_write};
 use crate::publishers::{
     Completeness, Context, Description, Labels, Publisher, PublisherType, WarningLevel, shared,
 };
@@ -30,6 +31,7 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::sync::{Arc, mpsc};
 use std::thread;
+use std::time::Duration;
 use tempfile::SpooledData;
 
 use super::*;
@@ -1128,6 +1130,7 @@ pub struct OciImagePublisher {
     predecessor: Option<Version>,
     /// Whether the run is `publish --impure`, whose pre-release moves the aliases forward.
     impure: bool,
+    verify_delays: Vec<Duration>,
 }
 
 /// An index the registry already holds for this release, which further tags point to.
@@ -1160,7 +1163,15 @@ impl OciImagePublisher {
             compression,
             predecessor: None,
             impure: false,
+            verify_delays: VERIFY_DELAYS.to_vec(),
         })
+    }
+
+    /// How long to wait, one delay after another, for the registry to show a pushed tag.
+    #[must_use]
+    pub fn with_verify_delays(mut self, delays: Vec<Duration>) -> Self {
+        self.verify_delays = delays;
+        self
     }
 
     /// Let a pre-release move the aliases forward, as `publish --impure` does.
@@ -1451,7 +1462,17 @@ impl OciImagePublisher {
                     return Ok(());
                 }
             };
-            if let Ok((state, _)) = self.tag_state(tag, release) {
+            let moved = read_after_write(
+                &self.verify_delays,
+                || self.tag_state(tag, release),
+                |(state, _)| {
+                    matches!(
+                        state,
+                        TagState::Missing | TagState::Behind | TagState::TakeOver(_)
+                    )
+                },
+            );
+            if let Ok((state, _)) = moved {
                 *step = match state {
                     TagState::Matching if taken_over => AssetStep::TakenOver,
                     TagState::Matching => AssetStep::Uploaded,
@@ -1713,7 +1734,13 @@ impl Publisher for OciImagePublisher {
             ctx.progress(step);
         }
 
-        match self.checked_state(release)? {
+        // The registry can show some of the version tags before the others.
+        let state = read_after_write(
+            &self.verify_delays,
+            || self.checked_state(release),
+            |state| matches!(state, PublisherState::Missing | PublisherState::Incomplete),
+        )?;
+        match state {
             PublisherState::Published | PublisherState::AliasesPending => Ok(steps),
             state => Err(PublicationError::new(format!(
                 "{} was not published: {state:?}",

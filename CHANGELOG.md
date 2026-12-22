@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- 🐛 The OCI image and Helm publishers now give the registry a few seconds to show a tag it accepted
+  before they report it as missing.
+
 ## [0.30.2] - 2026-12-21
 
 - 🐛 `plan` and `prepare` now refuse a next version that reaches a release tag of another line.

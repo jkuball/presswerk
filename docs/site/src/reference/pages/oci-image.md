@@ -122,7 +122,8 @@ When an image tag is missing and no other image tag points to an index of this r
 Presswerk reads each image, uploads every layer and config the registry does not have yet, and puts
 each platform's manifest and the index by digest. While it compresses the next layer, up to six
 earlier layers upload concurrently. Platforms of one image are still pushed one after another. It
-then points the `tags` and finally the aliases at the index.
+then points the `tags` and finally the aliases at the index. After each alias and at the end, it
+waits a few seconds for the registry to show what it accepted before it reports it as missing.
 
 A release's images are complete once all of its `tags` point to an index whose
 `org.opencontainers.image.version` annotation is the release version. Aliases do not count. Before
