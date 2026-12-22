@@ -83,6 +83,9 @@ Before anything is written, Presswerk inspects the version tag:
   stops before the Git tag is pushed and never overwrites it.
 - **Unknown:** the registry cannot say what the tag points to. Presswerk stops.
 
+After the push, it waits a few seconds for the registry to show the tag before it reports the chart
+as not published, since some registries show a tag only a moment after they accept it.
+
 A release's chart is complete once its tag points to its version and store path. Before `plan` and
 `prepare` start the next release, they check the previous release's own OCI Helm publishers. A
 missing or different chart stops them, so the interrupted release is published again first.
